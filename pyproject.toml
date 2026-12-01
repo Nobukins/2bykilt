@@ -4,22 +4,24 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "2bykilt"
-version = "0.0.1"
+dynamic = ["version"]
 description = "llms.txt に書いたブラウザ操作を Chromium で動かす CLI"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["playwright>=1.51", "PyYAML>=6"]
 license = {text = "MIT"}
+dependencies = ["playwright>=1.51", "PyYAML>=6"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
 
 [project.scripts]
 bykilt = "bykilt.cli:main"
-bykilt-config = "src.config.config_cli:main"
-kilt-config = "src.config.config_cli:main"  # alias (optional)
 
 [tool.setuptools]
-package-dir = {"" = "."}
+packages = ["bykilt"]
 
-[tool.setuptools.packages.find]
-where = ["."]
-include = ["bykilt", "src", "src.*"]
-exclude = ["tests*", "docs*", "tmp*", "scripts*"]
+[tool.setuptools.dynamic]
+version = {attr = "bykilt.__version__"}
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
