@@ -54,7 +54,6 @@ assignees: ''
 ## 参照（本 Issue 作成にあたって参照したガイドライン）
 
 - [ ] AGENT_PROMPT_GUIDE.md: 1 Issue = 1 実装単位、小さな段階的 PR を推奨
-- [ ] HOW_TO_PROMPT_TO_AGENT.md: Task Queue / Roadmap 同期と依存解決ルール
 - [ ] ROADMAP.md: 関連フェーズとWaveの確認
 - [ ] CONTRIBUTING.md: PR テンプレ・Docs 更新ルール
 - [ ] labeling-guidelines.md: 適切なラベル付与

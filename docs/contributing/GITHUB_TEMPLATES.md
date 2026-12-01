@@ -155,7 +155,6 @@
 - **テスト**: 単体/統合/E2E、カバレッジ
 - **ドキュメント**: コメント、Docstring、ドキュメント更新
 - **品質**: Lint、Type hints、規約準拠
-- **ROADMAP 同期**: ISSUE_DEPENDENCIES.yml更新、バリデーション、生成物再生成
 - **CI/CD**: パイプラインパス、ビルド成功
 
 ### 12. スクリーンショット / デモ
@@ -212,7 +211,7 @@
 
 1. **明確なタイトル**: Issue番号とキーワードを含める
 2. **完全な情報**: すべてのセクションを埋める
-3. **依存関係の明記**: ISSUE_DEPENDENCIES.ymlと整合性を保つ
+3. **依存関係の明記**: 本文に `Depends on #NN` と書く
 4. **適切なラベリング**: labeling-guidelines.mdに従う
 5. **Acceptance Criteriaの明確化**: 完了条件を具体的に
 
@@ -222,8 +221,7 @@
 2. **詳細な説明**: 実装理由と技術的決定を記載
 3. **完全なテスト**: カバレッジ >=80%
 4. **ドキュメント更新**: 必ず更新状況を記載
-5. **ROADMAP同期**: Section K チェックリスト完了
-6. **レビュアーへの配慮**: レビューポイントを明記
+5. **レビュアーへの配慮**: レビューポイントを明記
 
 ## 自動化
 
@@ -233,8 +231,6 @@
 
 1. **Issue作成時**:
    - ラベル自動付与（タイトルから判定）
-   - ISSUE_DEPENDENCIES.yml自動更新チェック
-   - 依存関係バリデーション
 
 2. **PR作成時**:
    - チェックリスト完了度チェック
@@ -243,9 +239,7 @@
    - Lint/Format自動実行
 
 3. **PR マージ時**:
-   - ISSUE_DEPENDENCIES.yml自動更新
    - ROADMAP進捗率更新
-   - 生成物再生成
 
 ## トラブルシューティング
 
@@ -270,9 +264,7 @@
 
 - [CONTRIBUTING.md](../engineering/CONTRIBUTING.md): コントリビューションガイド
 - [AGENT_PROMPT_GUIDE.md](../engineering/AGENT_PROMPT_GUIDE.md): Agentプロンプトガイド
-- [HOW_TO_PROMPT_TO_AGENT.md](../roadmap/HOW_TO_PROMPT_TO_AGENT.md): Agent指示方法
 - [ROADMAP.md](../roadmap/ROADMAP.md): プロジェクトロードマップ
-- [ISSUE_DEPENDENCIES.yml](../roadmap/ISSUE_DEPENDENCIES.yml): Issue依存関係
 - [labeling-guidelines.md](labeling-guidelines.md): ラベリングガイドライン
 
 ## 改訂履歴

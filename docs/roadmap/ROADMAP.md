@@ -11,11 +11,10 @@
 
 > 更新ルール: 各 Issue / PR 完了直後に:
  
-> 1. ISSUE_DEPENDENCIES.yml を更新
-> 2. ROADMAP の該当 Wave 進捗率を更新
-> 3. 関連ガイド (LOGGING / METRICS / FLAGS / CONFIG_SCHEMA / ARTIFACTS_MANIFEST / SECURITY_MODEL / AGENT_PROMPT_GUIDE) を必要に応じ更新
-> 4. PR に「Docs Updated: yes/no(理由)」行を必須記載
-> 5. 未反映差分があればラベル `docs/desync` を付与し次の最優先 (P0) タスク化
+> 1. ROADMAP の該当 Wave 進捗率を更新
+> 2. 関連ガイド (LOGGING / METRICS / FLAGS / CONFIG_SCHEMA / ARTIFACTS_MANIFEST / SECURITY_MODEL / AGENT_PROMPT_GUIDE) を必要に応じ更新
+> 3. PR に「Docs Updated: yes/no(理由)」行を必須記載
+> 4. 未反映差分があればラベル `docs/desync` を付与し次の最優先 (P0) タスク化
 
 
 ---
@@ -109,16 +108,9 @@ Gate 条件:
 
 ---
 
-### Phase2 - 全Issueインデックス (ISSUE_DEPENDENCIES.yml と一致)
+### Phase2 - 全Issueインデックス (2025-10-05 時点のスナップショット)
 
-このサブセクションは、`ISSUE_DEPENDENCIES.yml` をソースにして Wave 単位でグルーピングした視認性の高い一覧を提供します。
-
-使い方 (Agent / 自動生成向け):
-
-- `ISSUE_DEPENDENCIES.yml` をパースして issue の `meta.phase` / `meta.priority` / `progress.state` を取得します。
-- Agent はファイル内の `<!-- GENERATED:phase2-index -->` 範囲を上書きして Wave ベースの一覧を生成してください。
-- Wave ヘッダは: `#### Wave: <name> — <短い説明> (完了数/全件数)` の形式で出力します。
-- 各 Issue 行は短く: `- #NNN [P0|P1|P2|P3] (state) : Title` で表現してください。
+依存グラフの自動生成は廃止しました。以下は廃止前の最終スナップショットで、今後は更新しません。最新の状態は GitHub の Issue を見てください。
 
 <!-- GENERATED:phase2-index START -->
 <!-- GENERATED:phase2-index START -->
@@ -194,10 +186,9 @@ Gate 条件:
 - #279 [P2] (open) : Config: Consolidate configuration menus, env files, and defaults
 - #280 [P2] (open) : Browser Settings: Improve Browser Settings menu clarity
 
-<!-- Full Phase2 listing is available in the compact index below; agents should regenerate this block from ISSUE_DEPENDENCIES.yml for a complete Wave-by-Wave breakdown. -->
 <!-- GENERATED:phase2-index END -->
 
-（上の GENERATED 範囲は Agent による再生成を想定した見出し付きの Wave 表示例です。下に続く "コンパクト全件索引" は検証・参照用に維持します。）
+（下に続く "コンパクト全件索引" も同じ時点のスナップショットです。）
 
 - #25: git_script が llms.txt で指定したスクリプトを正しく解決するよう修正
 - #28: 録画ファイル保存パス統一
@@ -335,7 +326,6 @@ Gate 条件:
 
 **自動化活用:**
 
-- ISSUE_DEPENDENCIES.yml 更新 → 自動生成 (TASK_QUEUE.yml, DEPENDENCY_GRAPH.md)
 - コード変更 → 自動テスト実行
 - PR作成 → 自動検証 & ドキュメント更新
 
@@ -668,178 +658,3 @@ Note: PR #286 was merged to stabilize the pytest suite and improve runner/script
 | 1.0.35 | 2025-09-23 | F. Copilot Coding Agent運用を大幅拡張: Agent-Human Collaboration Framework追加 / 役割分担/ワークフロー/効率化プロトコル/品質保証/KPI/リスク管理/トレーニングを詳細定義 | Copilot Agent |
 
 ---
-
-## K. 依存グラフ更新 / Pre-PR ローカル検証 & CI 方針
-
-本セクションは `ISSUE_DEPENDENCIES.yml` を触る (Issue 状態変更 / 追加 / 進捗付与 / risk 変更 など) すべての PR に適用する統一プロセス。
-
-### 1. 更新原則
-
-- 単一ソース: 依存/メタ情報の唯一の編集対象は `docs/roadmap/ISSUE_DEPENDENCIES.yml`。
-- 派生物 (`DEPENDENCY_GRAPH.md`, `TASK_DASHBOARD.md`, `TASK_QUEUE.yml`) は常に再生成し差分をコミット。
-- 生成物は「再生成直後に再度生成しても差分 0 (idempotent)」でなければならない。
-- Issue 完了時: `progress.state: done` & `progress.primary_pr: <PR番号>` を必須。`risk` 変更や `high_risk` 追加があれば `summary.high_risk` を同期。
-- 新規 root issue 追加時: strict orphan に該当する場合 curated orphan リストへ追加 (superset 運用)。
-
-
-### 2. ローカル Pre-PR チェックリスト
-
-| Step | 必須 | コマンド / 内容 | 成功条件 |
-|------|------|----------------|----------|
-| 1 | ✅ | Edit `ISSUE_DEPENDENCIES.yml` | YAML パース成功 (エディタ/validator) |
-| 2 | ✅ | `python scripts/validate_dependencies.py docs/roadmap/ISSUE_DEPENDENCIES.yml` | ERROR 0 / WARN 期待内 (curated orphan 追加のみ) |
-| 3 | ✅ | `python scripts/gen_mermaid.py docs/roadmap/ISSUE_DEPENDENCIES.yml > docs/roadmap/DEPENDENCY_GRAPH.md` | ファイル更新 / グラフ生成成功 |
-| 4 | ✅ | `python scripts/generate_task_dashboard.py` | `[OK] Generated` 表示 |
-| 5 | ✅ | `python scripts/generate_task_queue.py --repo <owner/repo> --input docs/roadmap/ISSUE_DEPENDENCIES.yml --output docs/roadmap/TASK_QUEUE.yml --no-api` | 成功ログ / ステータス分類表示 |
-| 6 | ✅ | `python scripts/validate_task_queue.py --queue docs/roadmap/TASK_QUEUE.yml --dependencies docs/roadmap/ISSUE_DEPENDENCIES.yml` | PASSED 表示 |
-| 7 | ✅ | `git add . && git diff --cached` (or 再生成後 `git diff`) | 生成コマンドを再実行して差分 0 (idempotent) |
-| 8 | ✅ | ROADMAP Wave 進捗調整 | 完了 Issue の ✅ 反映 / Progress Summary 更新 |
-| 9 | ⭕ | (任意) 厳格孤立検査: `python scripts/validate_dependencies.py --orphan-mode exact docs/roadmap/ISSUE_DEPENDENCIES.yml` | (開発者が curated 上書き影響を精査) |
-| 10 | ✅ | PR Description 更新 | 下記テンプレ項目を含む |
-
-PR Description 追記テンプレ:
-
-```markdown
-Docs Updated: yes/no(<理由>)
-Dependency Graph: regenerated
-Validation: dependencies=pass, queue=pass (warnings=<数>)
-Orphan List: updated|unchanged (strict_missing=0)
-Idempotent Check: pass
-```
-
-### 3. CI 推奨ジョブ (GitHub Actions 例)
-
-`/.github/workflows/dependency-pipeline.yml`
-
-```yaml
-name: Dependency Pipeline (Issue #178)
-
-# Validates and auto-generates derived artifacts when ISSUE_DEPENDENCIES.yml changes
-# Handles PR validation, scheduled generation, and manual triggers
-
-on:
-  # PR validation for default branch
-  pull_request:
-    branches: [2bykilt]
-    paths: ['docs/roadmap/ISSUE_DEPENDENCIES.yml']
-  
-  # Scheduled generation at 3 AM UTC
-  schedule:
-    - cron: '0 3 * * *'
-  
-  # Manual trigger
-  workflow_dispatch:
-  
-  # Push trigger for immediate generation
-  push:
-    branches: [2bykilt]
-    paths: ['docs/roadmap/ISSUE_DEPENDENCIES.yml']
-
-jobs:
-  validate-deps:
-    name: Validate Dependencies
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: '3.12'}
-      - run: pip install pyyaml requests
-      - name: Dependency Validation
-        run: python scripts/validate_dependencies.py docs/roadmap/ISSUE_DEPENDENCIES.yml
-  
-  regenerate-and-commit:
-    name: Regenerate and Commit
-    needs: validate-deps
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/setup-python@v5
-        with: {python-version: '3.12'}
-      - run: pip install pyyaml requests
-      
-      # Get current commit hashes for traceability
-      - name: Get current commit hashes
-        id: commits
-        run: |
-          echo "roadmap_commit=$(git rev-parse HEAD)" >> $GITHUB_OUTPUT
-          echo "dependencies_commit=$(git log -1 --format="%H" -- docs/roadmap/ISSUE_DEPENDENCIES.yml)" >> $GITHUB_OUTPUT
-      
-      # Regenerate all derived artifacts
-      - name: Regenerate derived artifacts
-        run: |
-          python scripts/gen_mermaid.py docs/roadmap/ISSUE_DEPENDENCIES.yml > docs/roadmap/DEPENDENCY_GRAPH.md
-          python scripts/generate_task_dashboard.py
-          python scripts/generate_task_queue.py \
-            --repo ${{ github.repository }} \
-            --input docs/roadmap/ISSUE_DEPENDENCIES.yml \
-            --output docs/roadmap/TASK_QUEUE.yml \
-            --no-api \
-            --verbose
-      
-      # Update commit hashes in generated files
-      - name: Update commit hashes in generated file
-        run: |
-          sed -i 's/roadmap_commit: REPLACE_ME/roadmap_commit: ${{ steps.commits.outputs.roadmap_commit }}/' docs/roadmap/TASK_QUEUE.yml
-          sed -i 's/dependencies_commit: REPLACE_ME/dependencies_commit: ${{ steps.commits.outputs.dependencies_commit }}/' docs/roadmap/TASK_QUEUE.yml
-      
-      # Validate generated artifacts
-      - name: Validate generated task queue
-        run: python scripts/validate_task_queue.py \
-          --queue docs/roadmap/TASK_QUEUE.yml \
-          --dependencies docs/roadmap/ISSUE_DEPENDENCIES.yml
-      
-      # Check for changes and commit if needed
-      - name: Check for changes
-        id: changes
-        run: |
-          if git diff --quiet docs/roadmap/TASK_QUEUE.yml docs/roadmap/DEPENDENCY_GRAPH.md docs/roadmap/TASK_DASHBOARD.md; then
-            echo "changed=false" >> $GITHUB_OUTPUT
-          else
-            echo "changed=true" >> $GITHUB_OUTPUT
-          fi
-      
-      # Auto-commit changes (skip on PR)
-      - name: Commit and push changes
-        if: steps.changes.outputs.changed == 'true' && github.event_name != 'pull_request'
-        run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action (Dependency Pipeline Bot)"
-          git add docs/roadmap/TASK_QUEUE.yml docs/roadmap/DEPENDENCY_GRAPH.md docs/roadmap/TASK_DASHBOARD.md
-          git commit -m "docs: auto-update dependency artifacts" \
-                     -m "[skip ci]"
-          git push origin 2bykilt
-      
-      # Skip commit on PR context
-      - name: Skip push (PR context)
-        if: steps.changes.outputs.changed == 'true' && github.event_name == 'pull_request'
-        run: echo "Skip committing updates on pull_request (detached HEAD)"
-      
-      # Output summary
-      - name: Output summary
-        run: |
-          echo "## Dependency Pipeline Summary" >> $GITHUB_STEP_SUMMARY
-          echo "- **Changes detected**: ${{ steps.changes.outputs.changed }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Generated artifacts**: TASK_QUEUE.yml, DEPENDENCY_GRAPH.md, TASK_DASHBOARD.md" >> $GITHUB_STEP_SUMMARY
-```
-
-### 4. 失敗時の対応基準
-
-- Validation ERROR: 即修正 (進捗・risk・依存齟齬)。
-- Orphan strict missing: curated リスト更新 or 孤立要件再確認。
-- Idempotent 差分: 生成スクリプトの非決定要素 (timestamp 等) を抑止 / オプション化。
-- Queue Validate 失敗: `status` 判定ルール (done / blocked) のロジック再確認。
-
-### 5. 改善予定 (追跡用)
-
-1. ✅ done 判定に GitHub API 無効時 `progress.state` fallback 追加 (#TBD) → dependency-pipeline workflow で実装済み
-2. Mermaid 生成時刻抑制フラグ (`--stable`) 追加 (#TBD)
-3. curated orphan を strict / extra 二段表示 (#TBD)
-4. ワークフロー統合完了: generate-task-queue.yml → dependency-pipeline.yml一本化 (2025-09-14)
-
----
-
-
-
-(EOF)
