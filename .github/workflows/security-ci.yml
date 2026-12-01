@@ -54,7 +54,7 @@ jobs:
   test:
     name: Test & Coverage
     continue-on-error: true
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: prepare
     steps:
       - uses: actions/checkout@v4
