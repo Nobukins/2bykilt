@@ -15,7 +15,7 @@ on:
 
 jobs:
   local-selector-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       RECORDING_PATH: /tmp/test_recordings
 
