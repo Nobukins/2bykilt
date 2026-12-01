@@ -1,4 +1,4 @@
-"""bykilt コマンド: list / run / record / import。"""
+"""bykilt コマンド: list / run / record / import / ui。"""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from bykilt import __version__
 from bykilt.actions import ActionError, find, load
 
 USAGE_EXAMPLES = """例:
+  bykilt ui
   bykilt list
   bykilt run get-title
   bykilt run search-nogtips --query "業務効率化"
@@ -48,6 +49,12 @@ def _parser() -> argparse.ArgumentParser:
     rec.add_argument("--out", help="記録したスクリプトの保存先（既定: myscript/recorded/<name>.py）")
     rec.add_argument("--from-script", help="記録せず、既存の codegen スクリプトを取り込む")
 
+    ui = sub.add_parser("ui", parents=[common], help="ブラウザで使う画面を開く")
+    ui.add_argument("--host", default="127.0.0.1")
+    ui.add_argument("--port", type=int, default=7788)
+    ui.add_argument("--headed", action="store_true", help="実行時にブラウザを画面に出す")
+    ui.add_argument("--no-open", action="store_true", help="画面を自動で開かない")
+
     imp = sub.add_parser("import", parents=[common], help="ほかのサイトの llms.txt からアクションを取り込む")
     imp.add_argument("url")
     imp.add_argument("--strategy", choices=["skip", "overwrite", "rename"], default="skip")
@@ -77,6 +84,9 @@ def _extra_params(rest: list[str]) -> dict[str, str]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = _parser()
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv:  # 引数なしで起動したら画面を開く（一般ユーザー向け）
+        argv = ["ui"]
     args, rest = ap.parse_known_args(argv)
     if rest and args.cmd != "run":
         ap.error(f"知らない引数です: {' '.join(rest)}")
@@ -91,6 +101,11 @@ def main(argv: list[str] | None = None) -> int:
             return _run(llms, root, args, params)
         if args.cmd == "record":
             return _record(llms, root, args)
+        if args.cmd == "ui":
+            from bykilt.ui import serve
+
+            serve(llms, Path(args.artifacts), args.host, args.port, args.headed, not args.no_open)
+            return 0
         if args.cmd == "import":
             from bykilt.importer import import_into
 
