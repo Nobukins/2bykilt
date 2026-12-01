@@ -134,7 +134,17 @@ def main():
         traceback.print_exc()
 
     # Import theme_map here to avoid circular imports
-    from bykilt import theme_map, create_ui
+    # bykilt/ パッケージ（新しいコア）と名前がぶつかるので、旧 UI はファイルから直接読む
+    import importlib.util
+    from pathlib import Path
+
+    _legacy = sys.modules.get("bykilt_legacy_ui")
+    if _legacy is None:
+        _spec = importlib.util.spec_from_file_location("bykilt_legacy_ui", Path(__file__).resolve().parents[2] / "bykilt.py")
+        _legacy = importlib.util.module_from_spec(_spec)
+        sys.modules["bykilt_legacy_ui"] = _legacy
+        _spec.loader.exec_module(_legacy)
+    theme_map, create_ui = _legacy.theme_map, _legacy.create_ui
     
     # For UI or default case, proceed with Gradio
     parser = argparse.ArgumentParser(description="Gradio UI for 2Bykilt Agent")

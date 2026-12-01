@@ -1,0 +1,150 @@
+"""bykilt コマンド: list / run / record / import。"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+from bykilt import __version__
+from bykilt.actions import ActionError, find, load
+
+USAGE_EXAMPLES = """例:
+  bykilt list
+  bykilt run get-title
+  bykilt run search-nogtips --query "業務効率化"
+  bykilt run search-nogtips -p query=業務効率化 --json
+  bykilt record https://example.com --name my-flow
+  bykilt import https://example.com/llms.txt
+"""
+
+
+def _parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="bykilt", description="llms.txt のアクションを Chromium で動かす", epilog=USAGE_EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--version", action="version", version=f"2bykilt {__version__}")
+    ap.add_argument("--llms", default=os.environ.get("BYKILT_LLMS", "llms.txt"), help="アクション定義のファイル（既定: ./llms.txt）")
+    ap.add_argument("--artifacts", default=os.environ.get("BYKILT_ARTIFACTS", "artifacts"), help="実行結果の保存先（既定: ./artifacts）")
+    # サブコマンドの後ろに書いても効くように、同じ指定を各サブコマンドにも持たせる
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--llms", default=argparse.SUPPRESS)
+    common.add_argument("--artifacts", default=argparse.SUPPRESS)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    ls = sub.add_parser("list", parents=[common], help="アクションの一覧")
+    ls.add_argument("--json", action="store_true")
+
+    run = sub.add_parser("run", parents=[common], allow_abbrev=False, help="アクションを実行（--名前 値 でパラメータも渡せる）")
+    run.add_argument("name")
+    run.add_argument("-p", "--param", action="append", default=[], metavar="KEY=VALUE")
+    run.add_argument("--headed", action="store_true", help="ブラウザを画面に出す")
+    run.add_argument("--no-video", action="store_true", help="録画しない")
+    run.add_argument("--json", action="store_true", help="結果を JSON で出す（エージェント向け）")
+
+    rec = sub.add_parser("record", parents=[common], help="Playwright codegen で操作を記録してアクションにする")
+    rec.add_argument("url")
+    rec.add_argument("--name", required=True)
+    rec.add_argument("--out", help="記録したスクリプトの保存先（既定: myscript/recorded/<name>.py）")
+    rec.add_argument("--from-script", help="記録せず、既存の codegen スクリプトを取り込む")
+
+    imp = sub.add_parser("import", parents=[common], help="ほかのサイトの llms.txt からアクションを取り込む")
+    imp.add_argument("url")
+    imp.add_argument("--strategy", choices=["skip", "overwrite", "rename"], default="skip")
+    imp.add_argument("--allow-scripts", action="store_true", help="script / git-script も取り込む（手元でコマンドが動きます）")
+    imp.add_argument("--dry-run", action="store_true")
+    return ap
+
+
+def _extra_params(rest: list[str]) -> dict[str, str]:
+    """run の後ろの --query 値 / --query=値 をパラメータにする。"""
+    params: dict[str, str] = {}
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        if not tok.startswith("--") or tok == "--":
+            raise ActionError(f"読めない引数です: {tok}")
+        key, eq, val = tok[2:].partition("=")
+        if not eq:
+            if i + 1 >= len(rest):
+                raise ActionError(f"{tok} の値がありません")
+            i += 1
+            val = rest[i]
+        params[key] = val
+        i += 1
+    return params
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = _parser()
+    args, rest = ap.parse_known_args(argv)
+    if rest and args.cmd != "run":
+        ap.error(f"知らない引数です: {' '.join(rest)}")
+    llms = Path(args.llms)
+    root = llms.resolve().parent
+    try:
+        if args.cmd == "list":
+            return _list(llms, args.json)
+        if args.cmd == "run":
+            params = dict(p.split("=", 1) for p in args.param if "=" in p)
+            params.update(_extra_params(rest))
+            return _run(llms, root, args, params)
+        if args.cmd == "record":
+            return _record(llms, root, args)
+        if args.cmd == "import":
+            from bykilt.importer import import_into
+
+            for note in import_into(llms, args.url, args.strategy, args.allow_scripts, args.dry_run):
+                print(note)
+            return 0
+    except ActionError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    return 2
+
+
+def _list(llms: Path, as_json: bool) -> int:
+    actions = load(llms)
+    if as_json:
+        rows = [
+            {"name": a.name, "type": a.type, "description": a.description,
+             "params": [{"name": p.name, "required": p.required, "description": p.description} for p in a.params]}
+            for a in actions
+        ]
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return 0
+    for a in actions:
+        ps = " ".join(f"--{p.name}" + ("" if p.required else "?") for p in a.params)
+        print(f"{a.name:<32} {a.type:<16} {ps}  {a.description}".rstrip())
+    return 0
+
+
+def _run(llms: Path, root: Path, args: argparse.Namespace, params: dict[str, str]) -> int:
+    from bykilt.runner import run
+
+    action = find(load(llms), args.name)
+    result = run(action, params, root=root, artifacts=Path(args.artifacts), headless=not args.headed, record_video=not args.no_video)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    elif result["ok"]:
+        print(f"ok  {action.name}  ({result['seconds']}s)")
+        for out in result["outputs"]:
+            print(f"    {out}")
+    else:
+        print(f"NG  {action.name}: {result['error']}", file=sys.stderr)
+    return 0 if result["ok"] else 1
+
+
+def _record(llms: Path, root: Path, args: argparse.Namespace) -> int:
+    from bykilt import codegen
+
+    if args.from_script:
+        script = Path(args.from_script)
+    else:
+        script = Path(args.out or root / "myscript" / "recorded" / f"{args.name}.py")
+        codegen.record(args.url, script)
+    codegen.adapt(script)
+    codegen.add_action(llms, args.name, script, args.url, root)
+    print(f"added {args.name} -> {script}")
+    print(f"  bykilt run {args.name}")
+    return 0

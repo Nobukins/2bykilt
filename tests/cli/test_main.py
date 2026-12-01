@@ -16,7 +16,7 @@ def mock_gradio_deps(monkeypatch):
     mock_bykilt.theme_map = {"Ocean": mock.MagicMock(), "Soft": mock.MagicMock()}
     mock_bykilt.create_ui = mock.MagicMock(return_value=mock.MagicMock())
     
-    sys.modules['bykilt'] = mock_bykilt
+    monkeypatch.setitem(sys.modules, 'bykilt_legacy_ui', mock_bykilt)
     
     # Mock FastAPI app creation
     mock_app_module = mock.MagicMock()
