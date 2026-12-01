@@ -10,7 +10,7 @@
 pip install -e .
 python -m playwright install chromium
 
-bykilt            # 画面が開く。アクションを選んで「実行」
+bykilt            # 画面が開く。アクションを選んで「実行」（python -m bykilt でも同じ）
 bykilt list       # アクションの一覧
 bykilt run get-title
 bykilt run search-nogtips --query "業務効率化"
