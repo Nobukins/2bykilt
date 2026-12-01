@@ -12,7 +12,7 @@
 
 - すべての変更は Issue から開始
 - Issue には Priority (P0-P3) と Size (S/M/L) を必須設定
-- 依存関係を `docs/roadmap/ISSUE_DEPENDENCIES.yml` で管理 (変更時は `ROADMAP.md` Section K の Pre-PR チェック必須)
+- 依存は Issue 本文に `Depends on #NN` と1行で書く
 
 ### 2. Branch 戦略
 
@@ -25,11 +25,10 @@ docs/documentation-update
 
 ### 3. Pull Request プロセス
 
-1. 依存関係検証 (`validate_dependencies.py` / ROADMAP Section K 手順)
+1. Issue 本文の `Depends on` を確認
 2. 最小限の変更実装
 3. テスト実行と成功確認
-4. 依存生成物再生成 (graph / dashboard / queue) & 検証 (idempotent 確認)
-5. PR 作成（テンプレート使用: Docs Updated / Validation / Idempotent 記載）
+4. PR 作成（テンプレート使用: Docs Updated / Validation / Idempotent 記載）
 6. レビューと承認
 7. マージ後: Roadmap 進捗と同期差分確認
 
@@ -364,16 +363,6 @@ test(artifacts): add integration tests
 - Alternative 案の提示
 
 ## トラブルシューティング
-
-### 1. 依存関係問題
- 
-```bash
-# 依存関係 & 孤立 / high_risk / cycles 検証
-python scripts/validate_dependencies.py docs/roadmap/ISSUE_DEPENDENCIES.yml
-
-# 厳格 orphan モード (任意)
-python scripts/validate_dependencies.py --orphan-mode exact docs/roadmap/ISSUE_DEPENDENCIES.yml
-```
 
 ### 2. テスト失敗
  

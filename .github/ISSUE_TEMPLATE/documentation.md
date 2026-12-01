@@ -37,7 +37,6 @@ assignees: ''
 - [ ] `docs/ROADMAP.md`
 - [ ] `docs/engineering/CONTRIBUTING.md`
 - [ ] `docs/engineering/AGENT_PROMPT_GUIDE.md`
-- [ ] `docs/roadmap/HOW_TO_PROMPT_TO_AGENT.md`
 - [ ] `docs/config/FLAGS.md`
 - [ ] `docs/config/CONFIG_SCHEMA.md`
 - [ ] `docs/observability/LOGGING_GUIDE.md`

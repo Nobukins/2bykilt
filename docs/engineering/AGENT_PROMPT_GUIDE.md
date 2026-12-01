@@ -64,18 +64,14 @@
 
 ### 1. 依存関係チェック
 
-```bash
-# 依存関係確認スクリプト例
-python scripts/validate_dependencies.py docs/roadmap/ISSUE_DEPENDENCIES.yml
-```
+Issue 本文の `Depends on #NN` を確認し、依存先が閉じているかを GitHub で見る。
 
 ### 2. 基本的な変更フロー
 
 1. Issue 本文の依存関係確認
-2. `ISSUE_DEPENDENCIES.yml` の更新 (編集後は ROADMAP.md Section K の Pre-PR チェックリストを必ず実行)
-3. 実装の最小単位での実行
-4. テスト実行とバリデーション
-5. ドキュメント更新（必要に応じて）
+2. 実装の最小単位での実行
+3. テスト実行とバリデーション
+4. ドキュメント更新（必要に応じて）
 
 ### 3. エラーハンドリング
 
@@ -198,7 +194,7 @@ logger.info("Feature implementation started", extra={
 
 \n### 1. 依存関係無視
 ❌ 問題: 依存 Issue 未確認で実装開始
-✅ 対策: Issue 開始前に `ISSUE_DEPENDENCIES.yml` と ROADMAP Section K の依存バリデーション手順を実行
+✅ 対策: Issue 開始前に本文の `Depends on` を確認
 
 ### 2. 過度な変更
 ❌ 問題: 既存コードの大幅リファクタリング
@@ -214,12 +210,11 @@ logger.info("Feature implementation started", extra={
 
 ```bash
 # 将来的な自動化例
-./scripts/generate_prompt.py --issue 64 --template engineering  # (依存編集後は Section K 手順で再生成 & 検証)
+./scripts/generate_prompt.py --issue 64 --template engineering
 ```
 
 ### 2. Dashboard 連携
 
-- TASK_QUEUE.yml 自動更新
 - Progress tracking
 - Blocking 状況の可視化
 

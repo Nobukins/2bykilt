@@ -11,10 +11,7 @@ Issue / PR に付与するラベルの意味と適用ルールを明確化し、
 
 関連資料:
 
-- 依存グラフ: docs/roadmap/DEPENDENCY_GRAPH.md
-- 依存定義 YAML: docs/roadmap/ISSUE_DEPENDENCIES.yml
 - CONTRIBUTING.md (初期参加手順)
-- (自動検証) scripts/validate_dependencies.py
 
 ---
 
@@ -113,8 +110,6 @@ Issue / PR に付与するラベルの意味と適用ルールを明確化し、
 
 ### Risk
 
-(ISSUE_DEPENDENCIES.yml の summary.high_risk と同期)
-
 | ラベル | 意味 | 対応 |
 |-------|------|------|
 | risk:high | 失敗時影響大 (高額再工数 / クリティカル品質) | 詳細設計レビュー必須 |
@@ -184,13 +179,9 @@ Issue / PR に付与するラベルの意味と適用ルールを明確化し、
 
 
 
-## 5. Risk ラベルと依存グラフ
+## 5. Risk ラベル
 
-- ISSUE_DEPENDENCIES.yml summary.high_risk に列挙された Issue は risk:high を必ず保持
-- high_risk ノードを先行着手することでクリティカルパス遅延を軽減
-- 依存グラフ再生成時 (scripts/gen_mermaid.py) に highrisk クラスで視覚化
-
-
+- high_risk の Issue を先に着手するとクリティカルパスの遅れを減らせる
 
 ---
 

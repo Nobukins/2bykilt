@@ -60,7 +60,7 @@
 ## GitHub のベストプラクティスとの整合
 
 - すべての変更はPRベースで行う（YAMLで宣言→CIで検証→PRでレビュー）
-- `docs/roadmap/ISSUE_DEPENDENCIES.yml` を単一ソースとして管理し、CIで派生物を自動生成
+- 依存は Issue 本文に `Depends on #NN` と1行で書く
 - ラベル運用で triage 結果を可視化 (priority:, size:, phase:, area:, risk:)
 
 ---
@@ -72,24 +72,6 @@
 2. 各メンバーは週に1回、60分スパイクを実施して何かを完了させる
 
 3. スパイク後はPRかIssueコメントで1行の学び（何がわかったか）を残す
-
----
-
-## ツール & コマンド（参考）
-
-- Validator 実行
-
-```bash
-./venv/bin/python scripts/validate_dependencies.py docs/roadmap/ISSUE_DEPENDENCIES.yml
-```
-
-- 生成物をローカルで出す（CIが実行するためPRには含めない）
-
-```bash
-./venv/bin/python scripts/gen_mermaid.py docs/roadmap/ISSUE_DEPENDENCIES.yml > docs/roadmap/DEPENDENCY_GRAPH.md
-./venv/bin/python scripts/generate_task_dashboard.py
-./venv/bin/python scripts/generate_task_queue.py --repo Nobukins/2bykilt --input docs/roadmap/ISSUE_DEPENDENCIES.yml --output docs/roadmap/TASK_QUEUE.yml --no-api
-```
 
 ---
 
