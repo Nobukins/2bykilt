@@ -1,6 +1,6 @@
 ```mermaid
 %% Auto-generated dependency graph
-%% Generated at: 2026-11-30T03:11:30.861825+00:00
+%% Generated at: 2026-12-01T03:14:16.212415+00:00
 %% Edge方向: dependency --> dependent
 graph LR
 
