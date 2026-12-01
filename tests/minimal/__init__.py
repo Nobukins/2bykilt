@@ -1,1 +1,0 @@
-"""Minimal tests package marker."""

@@ -1,6 +1,0 @@
-{
-  "script_name": "go_to_url",
-  "params": {
-    "url": "https://www.google.com"
-  }
-}

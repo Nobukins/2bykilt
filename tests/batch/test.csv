@@ -1,5 +1,0 @@
-task,template_type,template_name,params.query
-script-nogtips,script,script-nogtips,script2
-script-nogtips,script,script-nogtips,script3
-search-nogtips,browser-control,search-nogtips,BC
-site-defined-script,git-script,site-defined-script,git
