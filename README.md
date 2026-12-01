@@ -6,6 +6,8 @@
 
 ## はじめかた
 
+macOS と Linux で動きます（CI で両方テストしています）。Python 3.10 以上が必要です。
+
 ```bash
 pip install -e .
 python -m playwright install chromium
