@@ -140,7 +140,7 @@ def test_reads_what_run_and_batch_really_write(site):
     base = ["--llms", str(site / "llms.txt"), "--artifacts", str(site / "a")]
     before = f"{datetime.now():%Y-%m}"
     assert cli.main([*base, "run", "rate"]) == 0
-    assert cli.main([*base, "batch", "rate", "--csv", str(table)]) == 0
+    assert cli.main([*base, "batch", "rate", "--csv", str(table), "--yes"]) == 0
     month = f"{datetime.now():%Y-%m}"
     if month != before:
         pytest.skip("実行中に月が変わった")

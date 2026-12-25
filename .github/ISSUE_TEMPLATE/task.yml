@@ -1,0 +1,19 @@
+name: 頼みごと
+description: 目標と確かめ方だけ書けば、あとは Claude が進めます（タイトルは目標と同じで構いません）
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: 目標
+      description: 誰が、何をできるようになればよいか
+      placeholder: 経理の人が、請求書の一覧を CSV で保存できる
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: 確かめ方
+      description: 何を見れば、できたと言えるか
+      placeholder: 練習用の画面で実行すると、5 行の CSV が artifacts に残る
+    validations:
+      required: true

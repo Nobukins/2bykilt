@@ -8,6 +8,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Callable
 
 from bykilt import __version__
 from bykilt.actions import Action, ActionError, find, load
@@ -22,6 +23,15 @@ USAGE_EXAMPLES = """例:
   bykilt record https://example.com --name my-flow
   bykilt import https://example.com/llms.txt
 """
+
+
+def _count(minimum: int) -> Callable[[str], int]:
+    def parse(text: str) -> int:
+        if not text.isdecimal() or int(text) < minimum:
+            raise argparse.ArgumentTypeError(f"{minimum} 以上の整数で指定してください: {text}")
+        return int(text)
+
+    return parse
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -51,6 +61,9 @@ def _parser() -> argparse.ArgumentParser:
     source.add_argument("--csv", metavar="一覧.csv", help="1行目がパラメータ名の CSV（UTF-8 か Shift_JIS）")
     source.add_argument("--retry-failed", metavar="results.csv", help="前回の結果を渡し、成功していない行だけやり直す")
     bat.add_argument("--dry-run", action="store_true", help="実行せずに、列の過不足と空の必須セルを調べる")
+    bat.add_argument("--limit", type=_count(1), metavar="行数", help="先頭からこの行数だけ試す")
+    bat.add_argument("--stop-after", type=_count(0), default=3, metavar="行数", help="続けてこの行数だけ失敗したら止める（既定: 3、0 なら止めない）")
+    bat.add_argument("--yes", action="store_true", help="実行前の確認を省く（無人実行用）")
     bat.add_argument("--headed", action="store_true", help="ブラウザを画面に出す")
     bat.add_argument("--no-video", action="store_true", help="録画しない")
 
@@ -201,6 +214,9 @@ def _batch(llms: Path, root: Path, args: argparse.Namespace) -> int:
         Path(args.csv or args.retry_failed),
         retry=args.csv is None,
         dry_run=args.dry_run,
+        limit=args.limit,
+        stop_after=args.stop_after,
+        yes=args.yes,
         root=root,
         artifacts=Path(args.artifacts),
         headless=not args.headed,
