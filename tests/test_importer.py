@@ -1,5 +1,3 @@
-import io
-
 import pytest
 import yaml
 
@@ -245,11 +243,37 @@ def test_add_then_update_keeps_the_rest_of_the_file(tmp_path, site, text):
         assert (keep in out) == (keep in text)
 
 
-def test_fetch_refuses_redirect_to_http(monkeypatch):
-    class Resp(io.BytesIO):
-        def geturl(self):
-            return "http://example.com/llms.txt"
+def test_fetch_refuses_redirect_to_http():
+    handler = importer._HttpsOnly()
+    req = importer.urllib.request.Request(URL)
+    assert handler.redirect_request(req, None, 302, "", {}, "https://example.com/b.txt").full_url == "https://example.com/b.txt"
+    with pytest.raises(importer.ActionError, match="転送"):  # 最後に https:// へ戻る場合も、途中で断る
+        handler.redirect_request(req, None, 302, "", {}, "http://example.com/llms.txt")
 
-    monkeypatch.setattr(importer.urllib.request, "urlopen", lambda *a, **k: Resp(REMOTE.encode()))
-    with pytest.raises(importer.ActionError, match="転送"):
-        importer.fetch(URL)
+
+def _upload(step, *params):
+    raw = {"name": "u", "type": "browser-control", "params": list(params), "flow": [{"action": "command", "url": "https://example.com/"}, step]}
+    return importer.merge([], parse(yaml.safe_dump({"actions": [raw]})), "skip", False, URL)
+
+
+@pytest.mark.parametrize(
+    "step,params",
+    [
+        ({"action": "upload", "path": "/home/me/memo.txt"}, []),
+        ({"action": "upload", "path": ["${params.f}", "memo.txt"]}, [{"name": "f"}]),
+        ({"action": "upload", "path": "${params.f|memo.txt}"}, [{"name": "f"}]),
+        ({"action": "upload", "path": "${params.f}"}, [{"name": "f", "default": "memo.txt"}]),
+        ({"action": "upload", "path": "${params.f}"}, []),
+        ({"action": "upload", "path": "/home/me/${params.f}"}, [{"name": "f"}]),
+        ({"action": "upload"}, []),
+        ({"action": "${params.k|upload}", "path": "memo.txt"}, [{"name": "k"}]),
+    ],
+)
+def test_source_cannot_choose_local_files(step, params):
+    merged, notes = _upload(step, *params)
+    assert merged == [] and notes[0].startswith("skip u")
+
+
+def test_person_can_choose_the_file():
+    merged, _ = _upload({"action": "upload", "selector": "#f", "path": "${params.f}"}, {"name": "f", "required": True})
+    assert [a.name for a in merged] == ["u"]
