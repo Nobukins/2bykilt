@@ -11,14 +11,13 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import sys
 from datetime import datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
-from bykilt import scripts
 from bykilt.actions import _PLACEHOLDER, BROWSER, GIT_SCRIPT, Action, ActionError, fill, find, load
+from bykilt.scripts import _split
 
 _COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _PYTEST = re.compile(r"(pytest|py\.test)(\.exe)?", re.I)
@@ -126,11 +125,6 @@ def called_files(action: Action) -> list[Path]:
     if module or inline or any(f.suffix in _IMPORTABLE for f in files):
         files = _with_imports(files, search)
     return sorted(files)
-
-
-def _split(command: str) -> list[str]:
-    # 実行するときと同じ分け方で調べる（scripts に専用の分け方があればそれを使う）
-    return getattr(scripts, "_split", shlex.split)(command)
 
 
 def _basename(token: str) -> str:
