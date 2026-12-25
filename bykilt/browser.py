@@ -37,6 +37,7 @@ def launch_options(headless: bool, slowmo: int = 0) -> dict[str, Any]:
 def run_flow(action: Action, params: dict[str, str], run_dir: Path, headless: bool, record_video: bool) -> list[str]:
     from playwright.sync_api import sync_playwright
 
+    from bykilt import profile
     from bykilt.session import for_action
 
     steps = fill(action.flow, params)
@@ -46,6 +47,10 @@ def run_flow(action: Action, params: dict[str, str], run_dir: Path, headless: bo
     rules = domain_rules(action)
     login = for_action(action, [str(s.get("url")) for s in steps if s.get("action") == "command"])
     clean = login.clean if login else str
+    own = login if login and login.profile else None  # 普段のブラウザを使うとき
+    refused = profile.problem(own, rules, steps) if own else None
+    if refused:
+        raise ActionError(f"{action.name}: {refused}")
     for i, step in enumerate(steps, 1):  # 画面に触る前に分かる間違いは、先に知らせる
         problem = None
         if step.get("action") == "command":
@@ -58,41 +63,66 @@ def run_flow(action: Action, params: dict[str, str], run_dir: Path, headless: bo
     outputs: list[str] = []
     slowmo = int(action.raw.get("slowmo") or 0)
     with sync_playwright() as p, site_gate(rules) as gate:
-        browser = p.chromium.launch(**launch_options(headless, slowmo), **(gate.launch_options() if gate else {}))
-        context, page, skipped = _open_page(browser, run_dir, record_video, login.state if login else None)
-        if skipped:
-            outputs.append(skipped)
+        if own:
+            outputs.append(_note(run_dir, "browser-profile.log", f"普段お使いの {profile.label(own.profile)}で実行しました。録画はしていません。\n"))
+            opened = profile.connect(p, own, slowmo)
+        else:
+            opened = _new_browser(p, gate, headless, slowmo, run_dir, record_video, login, outputs)
         try:
-            for i, step in enumerate(steps, 1):
-                page.set_default_timeout(timeouts[i - 1])
-                try:
-                    out = _step(page, step, i, run_dir, timeouts[i - 1], clean)
-                    if gate and page.url.startswith("chrome-error:"):
-                        raise ActionError("移動先のページを開けませんでした")
-                except Exception as e:
-                    message = _failure(page, action.name, step, i, run_dir, e, clean)
-                    if login:
-                        message += f"\nログイン「{login.name}」がサイト側で切れたのかもしれません。bykilt login {login.name} でやり直せます"
-                    if gate and gate.blocked:
-                        message += f"\n許していないので止めた宛先: {', '.join(gate.blocked)}"
-                    raise ActionError(message) from e
-                if out:
-                    outputs.append(out)
+            with opened as (context, page):
+                if own:
+                    clean = profile.cleaner(context, page, own)
+                for i, step in enumerate(steps, 1):
+                    page.set_default_timeout(timeouts[i - 1])
+                    opens = step.get("action") == "command"
+                    try:
+                        if own and not opens:
+                            profile.wait_for_site(page, own, timeouts[i - 1])
+                        out = _step(page, step, i, run_dir, timeouts[i - 1], clean)
+                        if own and opens:
+                            profile.wait_for_site(page, own, timeouts[i - 1])
+                        if gate and page.url.startswith("chrome-error:"):
+                            raise ActionError("移動先のページを開けませんでした")
+                    except Exception as e:
+                        # ログイン基盤の画面の HTML には、受け渡し用の鍵が入っていることがある
+                        keep_html = not (own and profile.off_site(page, own))
+                        message = _failure(page, action.name, step, i, run_dir, e, clean, keep_html)
+                        if own:
+                            message += f"\n{profile.label(own.profile)}で、サイトのログインが切れていないか確かめてください"
+                        elif login:
+                            message += f"\nログイン「{login.name}」がサイト側で切れたのかもしれません。bykilt login {login.name} でやり直せます"
+                        if gate and gate.blocked:
+                            message += f"\n許していないので止めた宛先: {', '.join(gate.blocked)}"
+                        raise ActionError(message) from e
+                    if out:
+                        outputs.append(out)
         finally:
-            video = page.video
-            context.close()
-            browser.close()
-            if video:
-                recorded = Path(video.path())
-                if recorded.exists():
-                    outputs.append(str(recorded.replace(run_dir / "recording.webm")))
-                else:
-                    outputs.append(_skipped(run_dir, "録画のファイルが作られませんでした。操作は実行しています。\n"))
             if gate and gate.blocked:
-                log = run_dir / "blocked-domains.log"
-                log.write_text("".join(f"{host}\n" for host in gate.blocked), encoding="utf-8")
-                outputs.append(str(log))
+                outputs.append(_note(run_dir, "blocked-domains.log", "".join(f"{host}\n" for host in gate.blocked)))
     return outputs
+
+
+@contextmanager
+def _new_browser(
+    p: Any, gate: _Gate | None, headless: bool, slowmo: int, run_dir: Path, record_video: bool, login: Any, outputs: list[str]
+) -> Iterator[tuple[Any, Any]]:
+    """実行のたびに新しく開き、終わったら閉じるブラウザ。"""
+    browser = p.chromium.launch(**launch_options(headless, slowmo), **(gate.launch_options() if gate else {}))
+    context, page, skipped = _open_page(browser, run_dir, record_video, login.state if login else None)
+    if skipped:
+        outputs.append(skipped)
+    try:
+        yield context, page
+    finally:
+        video = page.video
+        context.close()
+        browser.close()
+        if video:
+            recorded = Path(video.path())
+            if recorded.exists():
+                outputs.append(str(recorded.replace(run_dir / "recording.webm")))
+            else:
+                outputs.append(_skipped(run_dir, "録画のファイルが作られませんでした。操作は実行しています。\n"))
 
 
 def _timeout_ms(name: str, index: int, step: dict[str, Any]) -> float:
@@ -132,13 +162,18 @@ def _open_page(browser: Any, run_dir: Path, record_video: bool, state: Any = Non
 
 
 def _skipped(run_dir: Path, reason: str) -> str:
-    note = run_dir / "recording-skipped.log"
-    note.write_text(reason, encoding="utf-8")
-    return str(note)
+    return _note(run_dir, "recording-skipped.log", reason)
+
+
+def _note(run_dir: Path, name: str, text: str) -> str:
+    path = run_dir / name
+    path.write_text(text, encoding="utf-8")
+    return str(path)
 
 
 def _failure(
-    page: Any, name: str, step: dict[str, Any], index: int, run_dir: Path, error: Exception, clean: Callable[[str], str]
+    page: Any, name: str, step: dict[str, Any], index: int, run_dir: Path, error: Exception, clean: Callable[[str], str],
+    keep_html: bool = True,
 ) -> str:
     """止まったときの画面を保存し、どの手順がなぜ止まったかを文にする。"""
     lines = [f"{name}: 手順 {index}（{step.get('action')}）で止まりました"]
@@ -148,11 +183,11 @@ def _failure(
     # Playwright のログには入力した値が出るので伏せる
     reason = re.sub(r'fill\(".*"\)', 'fill("***")', clean(str(error))).strip()
     lines.append(f"原因: {type(error).__name__}: {reason[:1000]}")
-    lines += _save_screen(page, run_dir / f"failure-{index:02d}", clean)
+    lines += _save_screen(page, run_dir / f"failure-{index:02d}", clean, keep_html)
     return "\n".join(lines)
 
 
-def _save_screen(page: Any, base: Path, clean: Callable[[str], str]) -> list[str]:
+def _save_screen(page: Any, base: Path, clean: Callable[[str], str], keep_html: bool) -> list[str]:
     from playwright.sync_api import Error, TimeoutError
 
     png, source = base.with_suffix(".png"), base.with_suffix(".html")
@@ -164,6 +199,8 @@ def _save_screen(page: Any, base: Path, clean: Callable[[str], str]) -> list[str
         lines.append(f"画面の写真は保存できませんでした: {str(e).splitlines()[0]}")
         if isinstance(e, TimeoutError):  # 応答しないページでは content() が戻ってこない
             return lines
+    if not keep_html:
+        return lines
     try:
         source.write_text(clean(page.content()), encoding="utf-8")
         lines.append(f"HTML: {source}")

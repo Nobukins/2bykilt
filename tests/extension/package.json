@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "description": "テストで使う Playwright Extension を、公開されているソースから作るための道具",
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "react": "19.2.7",
+    "react-dom": "19.2.7"
+  }
+}
