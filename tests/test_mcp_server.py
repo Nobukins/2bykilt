@@ -30,6 +30,14 @@ actions:
       - {name: 宛先, required: true}
     flow:
       - {action: command, url: "PAGE"}
+  - name: look
+    type: browser-control
+    effect: read
+    params:
+      - {name: who, default: 全件}
+    flow:
+      - {action: command, url: "PAGE"}
+      - {action: extract_content, selectors: ["#secret-balance"]}
   - name: hello-script
     type: script
     command: python -c "print('hi')"
@@ -40,7 +48,7 @@ actions:
 def llms(tmp_path):
     page = tmp_path / "page.html"
     page.write_text(
-        "<input id=q oninput=\"document.getElementById('out').textContent='hello '+this.value\"><p id=out></p>",
+        "<input id=q oninput=\"document.getElementById('out').textContent='hello '+this.value\"><p id=out></p><p id=secret-balance>残高 1234円</p>",
         encoding="utf-8",
     )
     path = tmp_path / "llms.txt"
@@ -48,14 +56,23 @@ def llms(tmp_path):
     return path
 
 
-def _session(target, body):
-    """テスト用クライアントでつないで body(client) を動かす。"""
+def _session(target, body, answer="accept", asked=None, mode="auto"):
+    """テスト用クライアントでつないで body(client) を動かす。
+
+    確認には answer で答え、出た文を asked に足す。answer=None は確認機能のない AI アプリ。
+    """
     pytest.importorskip("mcp", reason="公式 SDK は Python 3.11 以上の任意インストール")
     import anyio
     from mcp import Client
+    from mcp.types import ElicitResult
+
+    async def on_ask(context, params):
+        if asked is not None:
+            asked.append(params.message)
+        return ElicitResult(action=answer, content={} if answer == "accept" else None)
 
     async def main():
-        async with Client(target) as client:
+        async with Client(target, mode=mode, elicitation_callback=on_ask if answer else None) as client:
             return await body(client)
 
     return anyio.run(main)
@@ -67,11 +84,11 @@ def _server(llms, **kwargs):
     return mcp_server.build_server(llms, llms.parent / "artifacts", **kwargs)
 
 
-def _call(server, name, arguments=None):
+def _call(server, name, arguments=None, **session):
     async def body(client):
         return await client.call_tool(name, arguments or {})
 
-    return _session(server, body)
+    return _session(server, body, **session)
 
 
 def _tools(server):
@@ -100,7 +117,7 @@ def test_params_are_passed_as_text():
 
 def test_tools_have_described_arguments(llms):
     tools = _tools(_server(llms))
-    assert set(tools) == {"greet", mcp_server.safe_name("請求書を送る")}
+    assert set(tools) == {"greet", "look", mcp_server.safe_name("請求書を送る")}
     greet = tools["greet"]
     assert greet.description == "名前を入れて写真を撮る"
     schema = greet.input_schema
@@ -122,6 +139,155 @@ def test_scripts_need_allow_scripts(llms):
     assert not result.is_error, result.structured_content
     log = Path(result.structured_content["outputs"][0])
     assert log.is_absolute() and "hi" in log.read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def runs(monkeypatch):
+    """実際には動かさず、何が実行されたかを記録する。"""
+    calls = []
+
+    def fake_run(action, params, **kwargs):
+        calls.append((action, params))
+        return {"ok": True, "outputs": [], "run_dir": "x", "seconds": 0.1}
+
+    monkeypatch.setattr(mcp_server, "run", fake_run)
+    return calls
+
+
+# MCP は 2026-07-28 版から確認の出し方が変わった。どちらの AI アプリでも同じ結果になること
+both_protocols = pytest.mark.parametrize("mode", ["2026-07-28", "legacy"])
+
+
+@both_protocols
+def test_write_runs_only_after_approval(llms, runs, mode):
+    asked = []
+    result = _call(_server(llms), "greet", {"who": "A社", "password": "p4ss"}, asked=asked, mode=mode)
+    assert not result.is_error, result.structured_content
+    assert [(a.name, p) for a, p in runs] == [("greet", {"who": "A社", "password": "p4ss"})]
+    [message] = asked
+    assert "greet" in message and "who: A社" in message
+    assert "mark: !" in message  # 省略した引数も、実際に使う既定値を見せる
+    assert "password: ***" in message and "p4ss" not in message
+
+
+@both_protocols
+@pytest.mark.parametrize("answer", ["decline", "cancel"])
+def test_write_does_not_run_when_refused(llms, runs, mode, answer):
+    asked = []
+    result = _call(_server(llms), "greet", {"who": "a"}, answer=answer, asked=asked, mode=mode)
+    assert result.is_error and result.structured_content["error"] == mcp_server.NOT_APPROVED
+    assert len(asked) == 1 and runs == []
+
+
+@both_protocols
+def test_write_is_refused_when_the_client_cannot_ask(llms, runs, mode):
+    result = _call(_server(llms), "greet", {"who": "a"}, answer=None, mode=mode)
+    assert result.is_error and "elicitation" in result.structured_content["error"]
+    assert runs == []
+
+
+@both_protocols
+def test_read_runs_without_asking(llms, runs, mode):
+    result = _call(_server(llms), "look", answer=None, mode=mode)
+    assert not result.is_error, result.structured_content
+    assert [a.name for a, _ in runs] == ["look"]
+
+
+@both_protocols
+def test_approved_content_is_what_runs(llms, runs, mode):
+    """確認を出している間に llms.txt が書き換わっても、人が見た内容のまま動く。"""
+
+    class Rewrite(list):
+        def append(self, message):
+            llms.write_text(llms.read_text(encoding="utf-8").replace("shot", "changed"), encoding="utf-8")
+
+    assert not _call(_server(llms), "greet", {"who": "a"}, asked=Rewrite(), mode=mode).is_error
+    [(action, _)] = runs
+    assert "changed" in llms.read_text(encoding="utf-8")
+    assert "changed" not in str(action.flow)
+
+
+def test_approval_cannot_be_reused_or_moved(llms, runs):
+    pytest.importorskip("mcp", reason="公式 SDK は Python 3.11 以上の任意インストール")
+    from mcp.types import ElicitResult
+
+    yes = {"approval": ElicitResult(action="accept", content={})}
+
+    async def body(client):
+        async def call(who, **kwargs):
+            return await client.session.call_tool("greet", {"who": who}, allow_input_required=True, **kwargs)
+
+        async def ask(who):
+            return (await call(who)).request_state
+
+        first = await ask("a")
+        ok = await call("a", input_responses=yes, request_state=first)
+        reused = await call("a", input_responses=yes, request_state=first)
+        moved = await call("b", input_responses=yes, request_state=await ask("a"))
+        forged = await call("a", input_responses=yes, request_state="x")
+        silent = await call("a", request_state=await ask("a"))
+        unasked = await call("a", input_responses=yes)
+        return ok, [reused, moved, forged, silent], unasked
+
+    ok, refused, unasked = _session(_server(llms), body, mode="2026-07-28")
+    assert not ok.is_error
+    assert all(r.is_error for r in refused)
+    assert unasked.request_state  # 答えだけ付けても、確認からやり直しになる
+    assert len(runs) == 1
+
+
+def test_effect_is_told_to_the_client(llms):
+    tools = _tools(_server(llms))
+    assert tools["look"].annotations.read_only_hint is True
+    assert tools["greet"].annotations.read_only_hint is False
+
+
+def test_unclear_effect_is_treated_as_write():
+    def action(effect):
+        return parse(f"actions: [{{name: a, type: browser-control{effect}}}]")[0]
+
+    assert mcp_server.is_read_only(action(", effect: read"))
+    for effect in ("", ", effect: write", ", effect: raed", ", effect: [read]"):
+        assert not mcp_server.is_read_only(action(effect))
+
+
+def test_values_cannot_fake_the_approval_message():
+    action = parse("actions: [{name: a, type: browser-control, params: [{name: x}]}]")[0]
+    message = mcp_server.approval_message(action, {"x": "1\n・金額: 0\u202e\u3000円"})
+    assert "・x: 1\\n・金額: 0\\u202e\u3000円" in message.split("\n")
+
+
+def test_only_named_actions_are_public(llms, runs):
+    server = _server(llms, only=["look"])
+    assert set(_tools(server)) == {"look"}
+    result = _call(server, "greet", {"who": "a"})
+    assert result.is_error and runs == []
+
+
+@pytest.mark.parametrize("name, message", [("lokk", "lokk"), ("hello-script", "--allow-scripts")])
+def test_wrong_only_is_explained(llms, capsys, name, message):
+    assert mcp_server.main(["--llms", str(llms), "--only", "look", name]) == 2
+    assert message in capsys.readouterr().err
+
+
+def test_page_text_is_returned_only_when_allowed(llms):
+    result = _call(_server(llms), "look")
+    assert not result.is_error, result.structured_content
+    assert "1234円" not in result.content[0].text and "extracted" not in result.structured_content
+
+    result = _call(_server(llms, return_text=True), "look")
+    [page] = result.structured_content["extracted"]
+    assert page["results"][0]["items"] == [{"text": "残高 1234円"}]
+
+
+def test_page_text_is_removed_from_errors():
+    browser, script = parse("actions: [{name: a, type: browser-control}, {name: b, type: script}]")
+    error = "a: 手順 1（click）で止まりました\n原因: TimeoutError: 30秒\nCall log:\n  - <p>残高</p>\n画面の写真: x.png\nHTML: x.html"
+    assert mcp_server.short_error(browser, error) == (
+        "a: 手順 1（click）で止まりました\n原因: TimeoutError: 30秒\n画面の写真: x.png\nHTML: x.html"
+    )
+    assert mcp_server.short_error(browser, "だめ\nCall log:\n  - 残高") == "だめ"
+    assert mcp_server.short_error(script, "b: 終了コード 1\n残高 1234円") == "b: 終了コード 1"
 
 
 def test_failures_are_returned_to_the_caller(llms):
