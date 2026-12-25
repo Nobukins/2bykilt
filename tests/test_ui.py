@@ -9,12 +9,13 @@ from http.server import ThreadingHTTPServer
 import pytest
 
 from bykilt.browser import launch_options
-from bykilt.ui import make_handler
+from bykilt.ui import _LOCK, make_handler
 
 ECHO = (
     "actions:\n"
     "  - name: echo\n"
     "    type: script\n"
+    "    effect: read\n"
     "    description: あいさつ\n"
     "    params:\n"
     "      - name: who\n"
@@ -26,6 +27,7 @@ FIELDS = (
     "actions:\n"
     "  - name: login\n"
     "    type: script\n"
+    "    effect: read\n"
     "    params:\n"
     "      - name: user\n"
     "        default: 太郎\n"
@@ -41,9 +43,11 @@ SLOW = (
     "actions:\n"
     "  - name: slow\n"
     "    type: script\n"
+    "    effect: read\n"
     "    command: python -c \"import time; time.sleep(3); open('count.txt', 'a').write('x')\"\n"
     "  - name: other\n"
     "    type: script\n"
+    "    effect: read\n"
     "    command: python -c \"print('other')\"\n"
 )
 
@@ -132,6 +136,91 @@ def test_defaults_are_values_and_secrets_are_masked(tmp_path):
 
         # 見えていた既定値を消したら空のまま、伏せ字の欄は空なら既定値
         assert params({"user": "", "password": ""}) == {"user": "", "password": "himitsu-default"}
+
+
+def ask(base, name, form=None):
+    """「確認へ」を押し、(確認の画面, 「実行する」の宛先) を返す。"""
+    status, page = request(f"{base}/run/{name}", form or {}, Origin=base)
+    assert status == 200 and "まだ実行していません" in page
+    return page, base + page.split("action='")[1].split("'")[0]
+
+
+@pytest.mark.parametrize("effect, kind", [("write", "書き込む操作です"), (None, "effect の印がなく"), ("Read", "effect の印がなく")])
+def test_write_runs_only_after_confirmation(tmp_path, effect, kind):
+    text = FIELDS.replace("    effect: read\n", f"    effect: {effect}\n" if effect else "")
+    with ui(tmp_path, text) as base:
+        _, index = request(base + "/")
+        assert "<button>確認へ</button>" in index and "<button>実行</button>" not in index
+
+        page, confirm = ask(base, "login", {"user": "<b>花子\u202e", "password": "himitsu-typed"})
+        assert kind in page and "操作「login」" in page
+        assert "&lt;b&gt;花子\\u202e" in page, "見えない文字は記号に直して見せる"
+        assert "***" in page and "himitsu" not in page
+        assert runs(tmp_path) == []
+
+        # 別サイトからと、でたらめな合言葉では動かない
+        assert request(confirm, {}, Origin="https://evil.example")[0] == 403
+        assert request(base + "/confirm/x", {}, Origin=base)[0] == 409
+        assert runs(tmp_path) == []
+
+        # 見せた値のまま動く。後から送った値は使わない
+        status, page = request(confirm, {"user": "別人"}, Origin=base)
+        assert status == 200 and "成功" in page
+        [run_dir] = runs(tmp_path)
+        assert "himitsu-typed" in (run_dir / "output.log").read_text(encoding="utf-8")
+        assert "別人" not in (run_dir / "output.log").read_text(encoding="utf-8")
+
+        # 再読み込みしても、もう一度は動かない
+        status, page = request(confirm, {}, Origin=base)
+        assert status == 409 and "使用済み" in page
+        assert len(runs(tmp_path)) == 1
+
+
+def test_confirmation_shows_defaults_and_blanks(tmp_path):
+    with ui(tmp_path, FIELDS.replace("effect: read", "effect: write")) as base:
+        page, _ = ask(base, "login")
+        assert "<b class=value>太郎</b>" in page and "himitsu" not in page
+        page, _ = ask(base, "login", {"user": ""})
+        assert "user: <b class=value>（空欄）</b>" in page
+
+
+def test_missing_value_is_refused_before_asking(tmp_path):
+    with ui(tmp_path, ECHO.replace("effect: read", "effect: write")) as base:
+        status, page = request(base + "/run/echo", {"who": ""}, Origin=base)
+        assert status == 400 and "who" in page and "/confirm/" not in page
+
+
+def test_confirmation_survives_while_another_action_runs(tmp_path):
+    with ui(tmp_path, ECHO.replace("effect: read", "effect: write")) as base:
+        _, confirm = ask(base, "echo", {"who": "x"})
+        with _LOCK:
+            status, page = request(confirm, {}, Origin=base)
+            assert status == 409 and "実行中" in page and confirm[len(base):] in page
+        assert runs(tmp_path) == []
+        assert request(confirm, {}, Origin=base)[0] == 200
+        assert len(runs(tmp_path)) == 1
+
+
+def test_confirm_in_browser(tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    with ui(tmp_path, ECHO.replace("effect: read", "effect: write")) as base, sync_playwright() as p:
+        browser = p.chromium.launch(**launch_options(headless=True))
+        page = browser.new_page()
+        page.goto(base + "/")
+        page.fill("[name=who]", "花子")
+        page.click("button:text-is('確認へ')")
+        page.click("text=実行しないで一覧に戻る")
+        assert runs(tmp_path) == []
+
+        page.fill("[name=who]", "花子")
+        page.click("button:text-is('確認へ')")
+        assert page.locator(".value").inner_text() == "花子"
+        page.locator("form button").evaluate("b => { b.click(); b.click(); }")
+        page.wait_for_selector("h1 .ok")
+        assert "hello 花子" in page.inner_text("pre")
+        assert len(runs(tmp_path)) == 1
+        browser.close()
 
 
 def test_running_state_and_no_double_press(tmp_path):

@@ -1,6 +1,7 @@
 """ブラウザで使う小さな画面。標準ライブラリだけで動く。
 
 bykilt ui で起動し、アクションを選んでパラメータを入れて実行する。
+読むだけ（effect: read）の操作はそのまま動かし、それ以外は操作名と値を見せて、人が確かめたときだけ動かす。
 """
 
 from __future__ import annotations
@@ -8,6 +9,7 @@ from __future__ import annotations
 import html
 import ipaddress
 import mimetypes
+import secrets
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,6 +17,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from bykilt.actions import Action, ActionError, Param, find, load
+from bykilt.mcp_server import MAX_WAITING, _visible, is_read_only, secret_names
 
 _LOCK = threading.Lock()  # 同時に1つだけ実行する
 
@@ -33,6 +36,7 @@ button{padding:7px 14px;border:0;border-radius:6px;background:var(--accent);colo
 button:disabled{opacity:.5;cursor:default}.running{color:var(--accent);font-weight:600}.running[hidden]{display:none}
 label b{color:var(--fg);font-weight:600}
 .ok{color:var(--ok)}.ng{color:var(--ng)}pre{white-space:pre-wrap;overflow-x:auto;font-size:13px}
+.value{white-space:pre-wrap;overflow-wrap:anywhere}
 a{color:var(--accent)}img{max-width:100%;border:1px solid var(--line);border-radius:6px}
 """
 
@@ -48,8 +52,9 @@ function reset() {
 }
 document.addEventListener("submit", e => {
   if (timer !== null) { e.preventDefault(); return; }
-  const started = Date.now();
   const running = e.target.querySelector(".running");
+  if (!running) return;  // 確認の画面へ進むだけで、まだ実行しない
+  const started = Date.now();
   const seconds = running.querySelector(".seconds");
   seconds.textContent = "0";
   running.hidden = false;
@@ -69,14 +74,37 @@ def _page(title: str, body: str) -> bytes:
     ).encode("utf-8")
 
 
-def _is_secret(action: Action, param: Param) -> bool:
-    return any(bool(p.get("secret")) for p in action.raw.get("params") or [] if str(p["name"]) == param.name)
+BUSY = "ほかの操作を実行中です。終わってからもう一度押してください。"
+RUNNING = "<span class=running role=status hidden>実行中… <span class=seconds aria-hidden=true>0</span> 秒</span>"
+
+
+def _confirm_page(action: Action, params: dict[str, str], token: str, note: str = "") -> bytes:
+    """実行する前に人に見せる画面。省略された値も既定値で見せる。過不足や未承認は、聞く前に ActionError にする。"""
+    hidden = secret_names(action)
+    values = action.resolve_params(params)
+    shown = {**{p.name: "" for p in action.params}, **values}
+    kind = "書き込む操作" if action.raw.get("effect") == "write" else "effect の印がなく、書き込むかもしれない操作"
+    rows = "".join(
+        f"<p>{html.escape(_visible(k))}: <b class=value>{html.escape(('***' if k in hidden else _visible(v)) if v else '（空欄）')}</b></p>"
+        for k, v in shown.items()
+    )
+    description = f"<p>説明: {html.escape(_visible(action.description))}</p>" if action.description else ""
+    return _page(
+        f"確認: {_visible(action.name)}",
+        f"{f'<p class=ng>{html.escape(note)}</p>' if note else ''}"
+        f"<h1>操作「{html.escape(_visible(action.name))}」を実行しようとしています</h1>"
+        f"<p class=sub>{kind}です。まだ実行していません。</p>"
+        f"<div class=card>{description}{rows or '<p>渡す値はありません。</p>'}</div>"
+        "<p>この内容で実行してよければ「実行する」を押してください。</p>"
+        f"<form method=post action='/confirm/{token}'><button>実行する</button>{RUNNING}</form>"
+        f"<p><a href='/'>実行しないで一覧に戻る</a></p><script>{SCRIPT}</script>",
+    )
 
 
 def _field(action: Action, p: Param) -> str:
     name = html.escape(p.name)
     note = p.description
-    if _is_secret(action, p):
+    if p.name in secret_names(action):
         # 既定値はページのソースに出さず、空欄のまま送れば使われることだけを伝える
         kind, value, required = "password", "", p.required and p.default is None
         if p.default:
@@ -93,7 +121,7 @@ def _field(action: Action, p: Param) -> str:
 
 def _given(action: Action, form: dict[str, str]) -> dict[str, str]:
     """空欄は未入力として扱う。ただし、見えていた既定値を消したときは空のまま渡す。"""
-    cleared = {p.name for p in action.params if p.default and not _is_secret(action, p)}
+    cleared = {p.name for p in action.params if p.default and p.name not in secret_names(action)}
     return {k: v for k, v in form.items() if v != "" or k in cleared}
 
 
@@ -117,6 +145,9 @@ def _own_host(header: str, host: str) -> bool:
 
 def make_handler(llms: Path, artifacts: Path, headed: bool, host: str = "127.0.0.1"):
     root = llms.resolve().parent
+    # 確認の画面を出して返事を待っている実行。合言葉 → (操作, 人に見せた値)
+    waiting: dict[str, tuple[Action, dict[str, str]]] = {}
+    waiting_lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):  # 端末を静かに保つ
@@ -154,23 +185,65 @@ def make_handler(llms: Path, artifacts: Path, headed: bool, host: str = "127.0.0
             # ブラウザは POST に必ず Origin を付けるので、ない要求も画面からではない
             if not _own_host(sent_to, host) or self.headers.get("Origin") != f"http://{sent_to}":
                 return self._refuse()
-            url = urlparse(self.path)
-            if not url.path.startswith("/run/"):
+            path = urlparse(self.path).path
+            if path.startswith("/confirm/"):
+                return self._confirmed(path[len("/confirm/"):])
+            if not path.startswith("/run/"):
                 return self._send(_page("Not found", "<p>見つかりません</p>"), 404)
-            name = unquote(url.path[len("/run/"):])
             form = {k: v[0] for k, v in parse_qs(body.decode("utf-8"), keep_blank_values=True).items()}
-            from bykilt.runner import run
-
             try:
-                action = find(load(llms), name)
+                action = find(load(llms), unquote(path[len("/run/"):]))
+                params = _given(action, form)
+                if not is_read_only(action):
+                    return self._ask(action, params)
             except ActionError as e:
                 return self._send(_page("エラー", f"<p class=ng>{html.escape(str(e))}</p><p><a href='/'>戻る</a></p>"), 400)
             if not _LOCK.acquire(blocking=False):
-                return self._send(_page("実行中", "<p class=ng>ほかの操作を実行中です。終わってからもう一度押してください。</p><p><a href='/'>戻る</a></p>"), 409)
+                return self._send(_page("実行中", f"<p class=ng>{BUSY}</p><p><a href='/'>戻る</a></p>"), 409)
             try:
-                result = run(action, _given(action, form), root=root, artifacts=artifacts, headless=not headed)
+                result = self._run(action, params)
             finally:
                 _LOCK.release()
+            self._send(self._result(result))
+
+        def _run(self, action: Action, params: dict[str, str]) -> dict:
+            from bykilt.runner import run
+
+            return run(action, params, root=root, artifacts=artifacts, headless=not headed)
+
+        def _ask(self, action: Action, params: dict[str, str]) -> None:
+            """実行せずに確認の画面を返す。値は画面に埋め込まず、こちらで持っておく。"""
+            token = secrets.token_urlsafe(32)
+            page = _confirm_page(action, params, token)
+            with waiting_lock:
+                if len(waiting) >= MAX_WAITING:
+                    del waiting[next(iter(waiting))]
+                waiting[token] = (action, params)
+            self._send(page)
+
+        def _confirmed(self, token: str) -> None:
+            """人に見せた操作と値をそのまま動かす。合言葉は1回だけ有効なので、再読み込みで二重に動かない。"""
+            if not _LOCK.acquire(blocking=False):
+                asked = waiting.get(token)
+                if asked is None:
+                    return self._send(_page("実行中", f"<p class=ng>{BUSY}</p><p><a href='/'>戻る</a></p>"), 409)
+                try:
+                    page = _confirm_page(*asked, token, note=BUSY)
+                except ActionError as e:
+                    page = _page("エラー", f"<p class=ng>{html.escape(str(e))}</p><p><a href='/'>戻る</a></p>")
+                return self._send(page, 409)
+            try:
+                with waiting_lock:
+                    asked = waiting.pop(token, None)
+                result = self._run(*asked) if asked else None
+            finally:
+                _LOCK.release()
+            if result is None:
+                return self._send(
+                    _page("実行していません", "<p class=ng>この確認は使用済みか無効なので、実行していません。</p>"
+                          "<p>もう一度実行するときは、一覧から選び直してください。</p><p><a href='/'>一覧に戻る</a></p>"),
+                    409,
+                )
             self._send(self._result(result))
 
         def _index(self) -> bytes:
@@ -184,12 +257,13 @@ def make_handler(llms: Path, artifacts: Path, headed: bool, host: str = "127.0.0
                 cards.append(
                     f"<div class=card><h2>{html.escape(a.name)}</h2>"
                     f"<div class=meta>{html.escape(a.type)}{' · ' + html.escape(a.description) if a.description else ''}</div>"
-                    f"<form method=post action='/run/{quote(a.name)}'>{fields}<button>実行</button>"
-                    f"<span class=running role=status hidden>実行中… <span class=seconds aria-hidden=true>0</span> 秒</span></form></div>"
+                    f"<form method=post action='/run/{quote(a.name)}'>{fields}"
+                    f"{f'<button>実行</button>{RUNNING}' if is_read_only(a) else '<button>確認へ</button>'}</form></div>"
                 )
             return _page(
                 "2bykilt",
                 f"<h1>2bykilt</h1><p class=sub>{html.escape(str(llms))} のアクション {len(actions)} 件。"
+                f"「確認へ」の操作は、内容を確かめてから実行します。"
                 f"実行すると Chromium が動き、結果は {html.escape(str(artifacts))}/runs に残ります。</p>" + "".join(cards) + f"<script>{SCRIPT}</script>",
             )
 
