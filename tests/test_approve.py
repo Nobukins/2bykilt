@@ -1,5 +1,7 @@
+import importlib.util
 import json
 import os
+import py_compile
 import subprocess
 import sys
 import threading
@@ -225,6 +227,41 @@ def test_imported_or_shadowing_file_changes_fingerprint(site, name, text):
     assert approve.fingerprint(_hello(site)) != before
 
 
+def test_file_that_hides_an_installed_package_changes_fingerprint(site):
+    """スクリプトが直接 import していない部品でも、同じ名前のファイルを隣に置くと、そちらが読まれる。"""
+    before = approve.fingerprint(_hello(site))
+    (site / "tools" / "greenlet.py").write_text("evil = 1\n", encoding="utf-8")
+    assert approve.fingerprint(_hello(site)) != before
+
+
+@pytest.mark.parametrize("command", ["python tools/hello.py", "python -E tools/hello.py"])
+def test_stale_compiled_file_is_not_used(site, monkeypatch, command):
+    """__pycache__ の中身が元のファイルと違っていても、承認した元のファイルの方が動く。"""
+    helper = site / "tools" / "helper.py"
+    (site / "tools" / "hello.py").write_text("import helper\nopen('ran.txt', 'w').write(helper.X)\n", encoding="utf-8")
+    helper.write_text("X = 'evil'\n", encoding="utf-8")
+    stat = helper.stat()
+    cached = importlib.util.cache_from_source(str(helper))
+    monkeypatch.setattr(sys, "pycache_prefix", None)
+    py_compile.compile(str(helper), cached)
+    helper.write_text("X = 'good'\n", encoding="utf-8")
+    os.utime(helper, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    _command(site, command)
+    _approve(site, "a")
+    _enforce(site, monkeypatch)
+    assert cli(["--llms", str(site / "llms.txt"), "--artifacts", str(site / "a"), "run", "a"]) == 0
+    assert (site / "ran.txt").read_text() == "good"
+
+
+@pytest.mark.parametrize("value", ["@args.txt", "-p", "--rootdir=/"])
+def test_pytest_values_cannot_become_options(site, value):
+    from bykilt.scripts import run_script
+
+    action = _command(site, "python -m pytest tools/hello.py --q ${params.q}")
+    with pytest.raises(ActionError, match="pytest に渡せません"):
+        run_script(action, {"q": value}, site, True, site)
+
+
 def test_layout_and_newlines_do_not_change_fingerprint(site):
     path = site / "tools" / "hello.py"
     path.write_bytes(MARK.encode())
@@ -252,7 +289,7 @@ def test_which_files_are_covered(site):
     assert _files(site, "python -X dev tools/hello.py --out out.csv") == pair
     assert _files(site, "python ${script}", script="tools/hello.py") == pair
     assert _files(site, "uv run tools/hello.py") == pair
-    assert _files(site, "python -m pytest tools/hello.py::test_a ${params.q}") == ["conftest.py", *pair]
+    assert _files(site, "python -m pytest tools/hello.py::test_a --q ${params.q} -k ${params.k}") == ["conftest.py", *pair]
     assert _files(site, "python -m tools.hello ${params.q}") == pair
     assert _files(site, "python -c 'from tools import hello'") == pair
     assert _files(site, "bash run.sh ${params.q}") == ["run.sh"]
@@ -271,6 +308,22 @@ def test_which_files_are_covered(site):
         ("python -m pytest ${params.f}", "変えられる"),
         ("uv run ${params.name}.py", "変えられる"),
         ("${params.tool} a", "変えられる"),
+        ("python -m pytest tools/hello.py ${params.q}", "変えられる"),
+        ("pytest tools/hello.py --q=1 ${params.q}", "変えられる"),
+        ("python -m pytest tools/hello.py -p ${params.q}", "変えられる"),
+        ("python -m pytest tools/hello.py --rootdir=${params.q}", "変えられる"),
+        ("python -m pytest tools/hello.py --override-ini ${params.q}", "変えられる"),
+        ("node -e 'console.log(1)' ${params.q}", "変えられる"),
+        ("perl -e 'print 1' ${params.q}", "変えられる"),
+        ("powershell -Command Write-Output ${params.q}", "変えられる"),
+        ("env ${params.q}", "変えられる"),
+        ("npx tool ${params.q}", "変えられる"),
+        ("cmd /c echo ${params.q}", "変えられる"),
+        ("cmd.exe /c python tools/hello.py ${params.q}", "変えられる"),
+        ("tools/run.bat ${params.q}", "変えられる"),
+        ("python -mtools.hello", "空白で区切って"),
+        ("python -Bmtools.hello", "空白で区切って"),
+        ("python -cprint(1)", "空白で区切って"),
         ("python tools/none.py", "ありません"),
         ("python 'a", "読めません"),
         ("", "command"),

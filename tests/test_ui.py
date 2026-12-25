@@ -256,3 +256,82 @@ def test_running_state_and_no_double_press(tmp_path):
         page.go_back()
         assert page.locator("form button:enabled").count() == 2 and running.is_hidden()
         browser.close()
+
+
+def test_confirm_shows_the_value_written_in_the_steps(tmp_path):
+    text = (
+        "actions:\n  - name: pay\n    type: script\n    params: [{name: amount}]\n"
+        "    command: python -c \"import sys; print(sys.argv[1])\" ${params.amount|9999}\n"
+    )
+    with ui(tmp_path, text) as base:
+        page = request(base + "/run/pay", {"amount": ""}, Origin=base)[1]
+        assert "手順に書かれた値を使います: 9999" in page
+
+
+def test_saved_files_never_run_inside_the_screen(tmp_path):
+    folder = tmp_path / "a" / "runs"
+    folder.mkdir(parents=True)
+    active = "<svg xmlns='http://www.w3.org/2000/svg'><script>fetch('/')</script></svg>"
+    with ui(tmp_path, ECHO) as base:
+        for name in ("明細.svg", "a.xhtml", "a.xml", "a.XHT", "a.mht", "a.pdf", "a.htm", "a.js", "a"):
+            (folder / name).write_text(active, encoding="utf-8")
+            with urllib.request.urlopen(f"{base}/files/{urllib.parse.quote(str(folder / name))}") as res:
+                assert res.headers["Content-Type"] == "application/octet-stream", name
+                assert res.headers["Content-Disposition"].startswith("attachment;"), name
+                assert res.headers["X-Content-Type-Options"] == "nosniff"
+        for name, kind in (("a.html", "text/plain"), ("a.csv", "text/plain"), ("a.png", "image/png"), ("a.webm", "video/webm")):
+            (folder / name).write_text(active, encoding="utf-8")
+            with urllib.request.urlopen(f"{base}/files/{urllib.parse.quote(str(folder / name))}") as res:
+                assert res.headers["Content-Type"].startswith(kind) and res.headers["Content-Disposition"] is None
+
+
+def test_saved_svg_cannot_operate_the_screen(tmp_path):
+    """本物のブラウザで開いても、保存したファイルの中のスクリプトは動かない。"""
+    playwright = pytest.importorskip("playwright.sync_api")
+    folder = tmp_path / "a" / "runs"
+    folder.mkdir(parents=True)
+    svg = folder / "x.svg"
+    svg.write_text(
+        "<svg xmlns='http://www.w3.org/2000/svg'><script>fetch('/run/echo', {method: 'POST', body: 'who=evil'})</script></svg>",
+        encoding="utf-8",
+    )
+    with ui(tmp_path, ECHO) as base, playwright.sync_playwright() as p:
+        browser = p.chromium.launch(**launch_options(True))
+        page = browser.new_page()
+        with page.expect_download():
+            page.evaluate("url => { location.href = url }", f"{base}/files/{urllib.parse.quote(str(svg))}")
+        page.wait_for_timeout(500)
+        browser.close()
+    assert not list(folder.glob("*/result.json"))
+
+
+def test_only_the_browser_with_the_key_can_use_the_screen(tmp_path):
+    key = "kagi-no-atai"
+    with ui(tmp_path, ECHO, key=key) as base:
+        port = base.rsplit(":", 1)[1]
+        good, bad = f"other=1; bykilt_{port}={key}", f"bykilt_{port}=chigau"
+        for headers in ({}, {"Cookie": bad}, {"Cookie": f"bykilt_1={key}"}):
+            assert request(base + "/", **headers)[0] == 403
+            assert request(base + "/?key=chigau", **headers)[0] == 403
+            assert request(base + "/files/x", **headers)[0] == 403
+            assert request(base + "/run/echo", {"who": "x"}, Origin=base, **headers)[0] == 403
+        assert not (tmp_path / "a").exists()
+        assert request(base + "/", Cookie=good)[0] == 200
+        assert "成功" in request(base + "/run/echo", {"who": "x"}, Origin=base, Cookie=good)[1]
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+        with opener.open(f"{base}/?key={key}") as res:
+            assert res.url == base + "/", "鍵がアドレスに残った"
+            assert "echo" in res.read().decode("utf-8")
+
+
+def test_started_screen_always_has_a_key(tmp_path, monkeypatch, capsys):
+    from bykilt import ui as module
+
+    keys = []
+    real = module.make_handler
+    monkeypatch.setattr(module, "make_handler", lambda *a: keys.append(a[4]) or real(*a))
+    monkeypatch.setattr(module.ThreadingHTTPServer, "serve_forever", lambda self: None)
+    for _ in range(2):
+        module.serve(tmp_path / "llms.txt", tmp_path / "a", port=0, open_browser=False)
+    shown = capsys.readouterr().out
+    assert keys[0] != keys[1] and all(len(k) >= 32 and f"/?key={k}" in shown for k in keys)
