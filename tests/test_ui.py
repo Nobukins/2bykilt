@@ -1,3 +1,4 @@
+import ast
 import json
 import threading
 import urllib.error
@@ -128,10 +129,11 @@ def test_defaults_are_values_and_secrets_are_masked(tmp_path):
             _, page = request(base + "/run/login", form, Origin=base)
             assert "成功" in page
             newest = max(runs(tmp_path), key=lambda d: d.stat().st_mtime_ns)
-            return json.loads((newest / "result.json").read_text(encoding="utf-8"))["params"]
+            assert json.loads((newest / "result.json").read_text(encoding="utf-8"))["params"]["password"] == "***"
+            return ast.literal_eval((newest / "output.log").read_text(encoding="utf-8"))  # 実際に渡った引数
 
         # 見えていた既定値を消したら空のまま、伏せ字の欄は空なら既定値
-        assert params({"user": "", "password": ""}) == {"user": "", "password": "himitsu-default"}
+        assert params({"user": "", "password": ""}) == ["", "himitsu-default"]
 
 
 def test_running_state_and_no_double_press(tmp_path):
