@@ -10,3 +10,4 @@ venv*/
 
 # 実行結果
 artifacts/
+audit.jsonl

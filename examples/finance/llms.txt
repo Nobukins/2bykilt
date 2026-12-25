@@ -1,0 +1,64 @@
+# 金融の実例。どちらも画面を読むだけで、書き込みはしない。
+# 動かし方は examples/finance/README.md を参照。
+actions:
+  - name: finance-inquiry
+    type: browser-control
+    description: 契約番号で照会し、画面と内容を証跡として残す
+    effect: read
+    # manual_minutes: 手作業で1件に何分かかるかを測ってから書く（docs/report.md）
+    params:
+      - name: number
+        required: true
+        description: "契約番号（7けた）"
+      - name: base
+        default: "http://127.0.0.1:8766"
+        description: "練習用サイトのURL"
+    flow:
+      - action: command
+        url: "${params.base}/inquiry.html"
+      - action: fill_form
+        selector: "#number"
+        value: "${params.number}"
+      - action: click
+        selector: "#search"
+      - action: wait_for
+        selector: "#result"
+      - action: screenshot
+        prefix: "inquiry"
+        full_page: true
+      - action: extract_content
+        selectors:
+          - selector: "#status"
+            label: "照会結果"
+          - selector: "#detail th"
+            label: "項目"
+          - selector: "#detail td"
+            label: "内容"
+          - selector: "#asked-at"
+            label: "照会日時"
+
+  - name: finance-rates
+    type: browser-control
+    description: 公開ページから金利とお知らせを取り出す
+    effect: read
+    params:
+      - name: base
+        default: "http://127.0.0.1:8766"
+        description: "練習用サイトのURL"
+    flow:
+      - action: command
+        url: "${params.base}/rates.html"
+        wait_for: "#rates"
+      - action: screenshot
+        prefix: "rates"
+        full_page: true
+      - action: extract_content
+        selectors:
+          - selector: "#as-of"
+            label: "基準日"
+          - selector: "#rates .product"
+            label: "商品"
+          - selector: "#rates .rate"
+            label: "年利"
+          - selector: "#news li"
+            label: "お知らせ"

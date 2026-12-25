@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>契約照会 | 見本金融サービス（練習用）</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav><a href="inquiry.html">契約照会</a><a href="rates.html">金利とお知らせ</a></nav>
+<h1>契約照会</h1>
+<p class="note">2bykilt の練習用ページです。会社も契約も架空です。</p>
+<form>
+  <label>契約番号（7けた）<input id="number" name="number" inputmode="numeric" pattern="[0-9]{7}" required></label>
+  <button id="search">照会する</button>
+</form>
+<section id="result" hidden>
+  <h2 id="status"></h2>
+  <table id="detail"><tbody>
+    <tr><th>契約番号</th><td data-key="number"></td></tr>
+    <tr><th>名義</th><td data-key="name"></td></tr>
+    <tr><th>残高</th><td data-key="balance"></td></tr>
+    <tr><th>状態</th><td data-key="state"></td></tr>
+  </tbody></table>
+  <p>照会日時: <span id="asked-at"></span></p>
+</section>
+<script>
+const contracts = {
+  '0000001': { name: '見本 一郎', balance: '1,234,567円', state: '契約中' },
+  '0000002': { name: '見本 花子', balance: '80,000円', state: '契約中' },
+  '0000003': { name: '株式会社見本', balance: '0円', state: '解約済み' },
+};
+const number = new URLSearchParams(location.search).get('number');
+if (number !== null) {
+  document.getElementById('number').value = number;
+  const found = Object.hasOwn(contracts, number);
+  document.getElementById('status').textContent = found ? '該当あり: 1件' : '該当なし';
+  // 該当なしでも、何を調べた結果かが画面の写真に残るように契約番号は出す
+  const row = { number, name: '—', balance: '—', state: '—', ...(found ? contracts[number] : {}) };
+  for (const td of document.querySelectorAll('[data-key]')) td.textContent = row[td.dataset.key];
+  document.getElementById('asked-at').textContent = new Date().toLocaleString('ja-JP');
+  document.getElementById('result').hidden = false;
+}
+</script>
+</body>
+</html>

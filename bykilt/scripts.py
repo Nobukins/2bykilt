@@ -16,7 +16,9 @@ CACHE = Path(os.environ.get("BYKILT_CACHE", Path.home() / ".cache" / "bykilt"))
 LEGACY_ENCODING = "oem" if os.name == "nt" else "utf-8"
 
 
-def run_script(action: Action, params: dict[str, str], run_dir: Path, headless: bool, root: Path) -> list[str]:
+def run_script(
+    action: Action, params: dict[str, str], run_dir: Path, headless: bool, root: Path, record_video: bool = True
+) -> list[str]:
     raw = action.raw
     command = raw.get("command")
     if not command:
@@ -48,10 +50,25 @@ def run_script(action: Action, params: dict[str, str], run_dir: Path, headless: 
             )
     finally:
         _to_utf8(log)
+        if not record_video:
+            _drop_recordings(run_dir)
     if proc.returncode != 0:
         tail = log.read_text(encoding="utf-8", errors="replace")[-2000:]
         raise ActionError(f"{action.name}: 終了コード {proc.returncode}\n{tail}")
     return [str(log)]
+
+
+def _drop_recordings(run_dir: Path) -> None:
+    """Playwright が付ける名前の録画だけを消す。
+
+    記録したスクリプトは、結果の保存先（BYKILT_RUN_DIR）があると必ず録画する。保存先は写真などにも使うので
+    渡さないわけにはいかず、終わってから消す。
+    """
+    for video in run_dir.glob("page@*.webm"):
+        try:
+            video.unlink()
+        except OSError as e:
+            print(f"警告: 録画を消せませんでした: {video}（{e.strerror}）", file=sys.stderr)
 
 
 def _split(command: str, windows: bool = os.name == "nt") -> list[str]:
