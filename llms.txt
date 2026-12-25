@@ -1,6 +1,106 @@
 # 2bykilt のアクション定義。bykilt list で一覧、bykilt run <name> で実行。
 # 書き方は README.md の「llms.txt の書き方」を参照。
 actions:
+  # 仕事の実例。先に別のターミナルで練習用サイトを動かしておく（README.md の「はじめかた」）。
+  #   python -m http.server 8765 --bind 127.0.0.1 --directory examples/site
+  - name: example-prices
+    type: browser-control
+    description: 実例1 お知らせと価格を取り出す
+    params:
+      - name: base
+        default: "http://127.0.0.1:8765"
+        description: "練習用サイトのURL"
+    flow:
+      - action: command
+        url: "${params.base}/index.html"
+        wait_for: "#prices"
+      - action: extract_content
+        selectors:
+          - selector: "#news li"
+            label: "お知らせ"
+          - selector: "#prices .name"
+            label: "商品"
+          - selector: "#prices .price"
+            label: "価格"
+
+  - name: example-order
+    type: browser-control
+    description: 実例2 注文フォームに入力し、送信の手前で止める
+    params:
+      - name: company
+        required: true
+        description: "会社名"
+      - name: item
+        required: true
+        description: "商品"
+      - name: quantity
+        default: "1"
+        description: "数量"
+      - name: memo
+        default: ""
+        description: "備考"
+      - name: base
+        default: "http://127.0.0.1:8765"
+        description: "練習用サイトのURL"
+    flow:
+      - action: command
+        url: "${params.base}/order.html"
+      - action: fill_form
+        selector: "#company"
+        value: "${params.company}"
+      - action: fill_form
+        selector: "#item"
+        value: "${params.item}"
+      - action: fill_form
+        selector: "#quantity"
+        value: "${params.quantity}"
+      - action: fill_form
+        selector: "#memo"
+        value: "${params.memo}"
+      - action: click
+        selector: "#to-confirm"
+      - action: wait_for
+        selector: "#confirm"
+      # 「送信する」（#send）は押さない。人が画像と内容を見て確かめるため。
+      - action: screenshot
+        prefix: "confirm"
+        full_page: true
+      - action: extract_content
+        selectors:
+          - selector: "#confirm td"
+            label: "入力内容"
+
+  - name: example-search
+    type: browser-control
+    description: 実例3 商品を検索し、結果の画面を証拠画像として残す
+    params:
+      - name: query
+        required: true
+        description: "検索語"
+      - name: base
+        default: "http://127.0.0.1:8765"
+        description: "練習用サイトのURL"
+    flow:
+      - action: command
+        url: "${params.base}/search.html"
+      - action: fill_form
+        selector: "#q"
+        value: "${params.query}"
+      - action: click
+        selector: "#go"
+      - action: wait_for
+        selector: "#results"
+      - action: screenshot
+        prefix: "evidence"
+        full_page: true
+      - action: extract_content
+        selectors:
+          - selector: "#summary"
+            label: "件数"
+          - selector: "#hits li"
+            label: "商品"
+
+  # ここから下は、実際のサイトやスクリプトを使う例。
   - name: get-title
     type: browser-control
     description: nogtips の見出しを取り出す
