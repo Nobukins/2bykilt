@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,12 +40,18 @@ class Action:
     description: str = ""
     params: list[Param] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
+    root: Path | None = None  # llms.txt のあるフォルダ。load() で読んだときだけ入る
 
     @property
     def flow(self) -> list[dict[str, Any]]:
         return self.raw.get("flow") or []
 
     def resolve_params(self, given: dict[str, str]) -> dict[str, str]:
+        # どの入口からの実行も必ずここを通るので、承認はここで確かめる
+        if "BYKILT_APPROVED" in os.environ:
+            from bykilt.approve import check
+
+            check(self, os.environ["BYKILT_APPROVED"])
         known = {p.name for p in self.params}
         unknown = set(given) - known
         if unknown and self.params:
@@ -102,7 +109,11 @@ def parse(text: str) -> list[Action]:
 
 
 def load(path: str | Path) -> list[Action]:
-    return parse(Path(path).read_text(encoding="utf-8"))
+    actions = parse(Path(path).read_text(encoding="utf-8"))
+    root = Path(path).resolve().parent
+    for a in actions:
+        a.root = root
+    return actions
 
 
 def find(actions: list[Action], name: str) -> Action:

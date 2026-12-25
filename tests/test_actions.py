@@ -68,3 +68,23 @@ def test_repo_llms_txt_is_valid():
     from bykilt.actions import load
 
     assert load(Path(__file__).resolve().parents[1] / "llms.txt")
+
+
+def test_load_remembers_the_folder(tmp_path):
+    from bykilt.actions import load
+
+    (tmp_path / "llms.txt").write_text(YAML, encoding="utf-8")
+    assert {a.root for a in load(tmp_path / "llms.txt")} == {tmp_path.resolve()}
+    assert find(parse(YAML), "hello").root is None
+
+
+def test_resolve_params_checks_the_ledger_only_when_set(tmp_path, monkeypatch):
+    a = find(parse(YAML), "hello")
+    monkeypatch.delenv("BYKILT_APPROVED", raising=False)
+    assert a.resolve_params({"query": "x"})
+    monkeypatch.setenv("BYKILT_APPROVED", str(tmp_path / "none.jsonl"))
+    with pytest.raises(ActionError, match="承認台帳を読めません"):
+        a.resolve_params({"query": "x"})
+    monkeypatch.setenv("BYKILT_APPROVED", "")
+    with pytest.raises(ActionError, match="空です"):
+        a.resolve_params({"query": "x"})
