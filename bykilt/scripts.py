@@ -22,6 +22,7 @@ def run_script(action: Action, params: dict[str, str], run_dir: Path, headless: 
     if not command:
         raise ActionError(f"{action.name}: command がありません")
     cwd = root
+    save_to = str(run_dir.resolve())  # 別のフォルダ（cwd）で動くので、相対パスのままでは違う場所を指す
     extra = {"template": str(raw.get("template", "")), "script": str(raw.get("script", ""))}
     if action.type == GIT_SCRIPT:
         cwd = checkout(str(raw["git"]), str(raw.get("version", "main")))
@@ -32,8 +33,8 @@ def run_script(action: Action, params: dict[str, str], run_dir: Path, headless: 
         argv[0] = sys.executable
     env = dict(os.environ)
     env.update(
-        RECORDING_PATH=str(run_dir),
-        BYKILT_RUN_DIR=str(run_dir),
+        RECORDING_PATH=save_to,
+        BYKILT_RUN_DIR=save_to,
         BYKILT_HEADLESS="1" if headless else "0",
         BYKILT_BROWSER_TYPE="chromium",
     )
@@ -85,6 +86,19 @@ def checkout(url: str, version: str) -> Path:
     if not url.startswith("https://"):
         raise ActionError(f"git は https:// の URL だけ使えます: {url}")
     dest = CACHE / "git" / hashlib.sha1(f"{url}@{version}".encode()).hexdigest()[:16]
+    if len(version) in (40, 64) and set(version) <= set("0123456789abcdef"):
+        # clone --branch はコミットを受け付けない。同じ名前のブランチやタグに化けないよう、番号の一致も確かめる
+        git = ["git", "-C", str(dest)]
+        if not (dest / ".git").exists():
+            dest.mkdir(parents=True, exist_ok=True)
+            subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "fetch", "-q", "--depth", "1", url, version], check=True)
+        subprocess.run([*git, "checkout", "-q", "--force", "--detach", version], check=True)
+        subprocess.run([*git, "clean", "-ffdxq"], check=True)  # 前の実行で残ったファイルを混ぜない
+        head = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        if head != version:
+            raise ActionError(f"指定したコミットではないものが取れました: {version}（実際は {head}）")
+        return dest
     if (dest / ".git").exists():
         subprocess.run(["git", "-C", str(dest), "fetch", "--depth", "1", "origin", version], check=True)
         subprocess.run(["git", "-C", str(dest), "checkout", "-q", "FETCH_HEAD"], check=True)
