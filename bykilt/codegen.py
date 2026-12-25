@@ -92,6 +92,7 @@ class _Source:
         for line in self.data.split(b"\n"):
             self.starts.append(self.starts[-1] + len(line) + 1)
         self.edits: list[tuple[int, int, str]] = []
+        self.keywords: dict[ast.Call, list[str]] = {}
 
     def start(self, node: ast.AST) -> int:
         return self.starts[node.lineno - 1] + node.col_offset
@@ -106,15 +107,21 @@ class _Source:
         self.edits.append((at, at, new))
 
     def add_keyword(self, call: ast.Call, keyword: str) -> None:
+        self.keywords.setdefault(call, []).append(keyword)
+
+    def _insertion(self, call: ast.Call, keywords: list[str]) -> tuple[int, int, str]:
+        """同じ呼び出しに足す引数を1つにまとめる。別々に差し込むと、間のカンマが抜ける。"""
+        new = ", ".join(keywords)
         if call.args:
-            self.insert(self.end(call.args[-1]), f", {keyword}")
-        else:
-            at = self.data.index(b"(", self.end(call.func)) + 1
-            self.insert(at, f"{keyword}, " if call.keywords else keyword)
+            at = self.end(call.args[-1])
+            return at, at, f", {new}"
+        at = self.data.index(b"(", self.end(call.func)) + 1
+        return at, at, f"{new}, " if call.keywords else new
 
     def result(self) -> str:
         data = self.data
-        for start, end, new in sorted(self.edits, reverse=True):
+        edits = self.edits + [self._insertion(call, new) for call, new in self.keywords.items()]
+        for start, end, new in sorted(edits, reverse=True):
             data = data[:start] + new.encode("utf-8") + data[end:]
         return data.decode("utf-8")
 
