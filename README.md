@@ -81,6 +81,8 @@ bykilt record https://example.com --name my-flow
 
 ブラウザが開くので、いつもの操作をしてから閉じます。記録は `myscript/recorded/my-flow.py` に保存され、`llms.txt` に `my-flow` が追加されます。あとは `bykilt run my-flow` で何度でも再生できます。
 
+記録中に入力した値はパラメータになり、次からは値を変えて実行できます。パスワードの扱いと名前の変え方は [docs/record.md](docs/record.md) にあります。
+
 ## llms.txt の書き方
 
 ```yaml
@@ -123,6 +125,7 @@ bykilt import https://example.com/llms.txt --strategy rename
 ```
 
 `script` と `git-script` は手元でコマンドが動くので、`--allow-scripts` を付けたときだけ取り込みます。
+同じ URL から取り込み直したときの動きは [docs/import.md](docs/import.md) にあります。
 
 ## エージェントから使う
 
