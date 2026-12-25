@@ -169,6 +169,57 @@ def wait_for_site(page: Any, login: Login, timeout_ms: float) -> None:
         page.wait_for_timeout(100)
 
 
+class OnSite:
+    """使うと決めたサイトの画面にある要素だけを操作する page。
+
+    page.fill() などは、要素を待つ間に別のサイトへ移ると、移った先の同じ名前の欄に入力してしまう。
+    先に要素をつかんでからサイトを確かめると、その後で移っても、つかんだ要素は使えなくなるだけで済む。
+    """
+
+    def __init__(self, page: Any, login: Login) -> None:
+        self._page, self._login, self._timeout_ms = page, login, 30_000.0
+
+    def set_default_timeout(self, timeout_ms: float) -> None:
+        self._page.set_default_timeout(timeout_ms)
+        self._timeout_ms = timeout_ms
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._page, name)
+
+    def click(self, selector: str) -> None:
+        self._act("click", selector)
+
+    def fill(self, selector: str, value: str) -> None:
+        self._act("fill", selector, value)
+
+    def select_option(self, selector: str, value: Any) -> None:
+        self._act("select_option", selector, value)
+
+    def set_input_files(self, selector: str, files: list[str]) -> None:
+        self._act("set_input_files", selector, files)
+
+    def _act(self, method: str, selector: str, *args: Any) -> None:
+        from playwright.sync_api import Error
+
+        deadline = time.monotonic() + self._timeout_ms / 1000
+
+        def left() -> float:
+            return max(1.0, (deadline - time.monotonic()) * 1000)
+
+        while True:
+            element = self._page.wait_for_selector(selector, state="attached", timeout=left())
+            if off_site(self._page, self._login):
+                wait_for_site(self._page, self._login, left())
+                continue
+            try:
+                getattr(element, method)(*args, timeout=left())
+                return
+            except Error as e:
+                # 画面が描き直されて要素が入れ替わっただけなら、つかみ直す。まだ何も操作していない
+                if "not attached to the DOM" not in str(e) or time.monotonic() >= deadline:
+                    raise
+
+
 # 「key」のように Storage の関数と同じ名前の項目は、Object.values では取れない
 _STORED = """() => JSON.stringify([localStorage, sessionStorage].flatMap(
   store => [...Array(store.length).keys()].map(i => store.getItem(store.key(i)))))"""
