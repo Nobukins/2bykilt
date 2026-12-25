@@ -1,6 +1,7 @@
 """git-script が、version に書いたとおりの中身を取ってくることを確かめる。"""
 
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -86,3 +87,22 @@ def test_run_git_script_pinned_to_a_commit(repo, tmp_path):
     assert result["ok"], result
     with open(result["outputs"][0], encoding="utf-8") as fh:
         assert "one" in fh.read()
+
+
+def test_files_saved_by_git_script_go_to_the_run_folder(repo, tmp_path, monkeypatch):
+    """既定の保存先 ./artifacts のように、相対パスで渡しても結果フォルダに入る。"""
+    (tmp_path / "origin" / "save.py").write_text(
+        "import os, pathlib\n"
+        "for key in ('RECORDING_PATH', 'BYKILT_RUN_DIR'):\n"
+        "    pathlib.Path(os.environ[key], key + '.txt').write_text('saved')\n",
+        encoding="utf-8",
+    )
+    repo.commit("one")
+    action = parse(
+        f"actions:\n  - name: save\n    type: git-script\n    git: {URL}\n    command: python save.py\n"
+    )[0]
+    monkeypatch.chdir(tmp_path)
+    result = run(action, {}, root=tmp_path, artifacts=Path("artifacts"))
+    assert result["ok"], result
+    names = {p.name for p in Path(result["run_dir"]).iterdir()}
+    assert {"RECORDING_PATH.txt", "BYKILT_RUN_DIR.txt"} <= names

@@ -21,10 +21,11 @@ def run_script(action: Action, params: dict[str, str], run_dir: Path, headless: 
     command = raw.get("command")
     if not command:
         raise ActionError(f"{action.name}: command がありません")
-    cwd = root
+    cwd, save_to = root, run_dir
     extra = {"template": str(raw.get("template", "")), "script": str(raw.get("script", ""))}
     if action.type == GIT_SCRIPT:
         cwd = checkout(str(raw["git"]), str(raw.get("version", "main")))
+        save_to = run_dir.resolve()  # 取ってきたフォルダの中で動くので、相対パスのままでは別の場所を指す
         extra["script_path"] = str(raw.get("script_path", ""))
     # 先に分割してから埋め込むので、空白を含む値も1つの引数のまま渡る
     argv = [fill(tok, params, extra) for tok in _split(command)]
@@ -32,8 +33,8 @@ def run_script(action: Action, params: dict[str, str], run_dir: Path, headless: 
         argv[0] = sys.executable
     env = dict(os.environ)
     env.update(
-        RECORDING_PATH=str(run_dir),
-        BYKILT_RUN_DIR=str(run_dir),
+        RECORDING_PATH=str(save_to),
+        BYKILT_RUN_DIR=str(save_to),
         BYKILT_HEADLESS="1" if headless else "0",
         BYKILT_BROWSER_TYPE="chromium",
     )
