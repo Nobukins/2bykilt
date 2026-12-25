@@ -14,7 +14,7 @@
 
 ## はじめかた
 
-macOS と Linux で動きます（CI で両方テストしています）。Python 3.12 以上と git を用意してください。
+Windows、macOS、Linux で動きます（CI で3つともテストしています）。Python 3.10 以上と git を用意してください。
 
 ### 1. 入れる
 
@@ -25,6 +25,13 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e .
 python -m playwright install chromium
+```
+
+Windows では「コマンド プロンプト」を使い、3行目と4行目を次に替えます。手順3の `source .venv/bin/activate` も、同じように `.venv\Scripts\activate` に替えてください。
+
+```bat
+py -m venv .venv
+.venv\Scripts\activate
 ```
 
 Linux で Chromium の起動に必要な部品が足りないときは、最後の行を `python -m playwright install --with-deps chromium` に替えます。
