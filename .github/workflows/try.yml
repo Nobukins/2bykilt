@@ -1,0 +1,25 @@
+name: Try real browsers
+on:
+  push:
+    branches: [try/own-profile-real-browsers]
+permissions:
+  contents: read
+jobs:
+  real:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+        browser: [chrome, msedge]
+        policy: [none, no-remote-debugging]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} python -m tests.real ${{ matrix.browser }} ${{ matrix.policy }}
+        env:
+          PYTHONUTF8: "1"
