@@ -81,10 +81,22 @@ setx PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH "$env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PA
 - **Edge のリモートデバッグ**: 2bykilt は Edge をリモートデバッグの機能で動かします。グループポリシー [`RemoteDebuggingAllowed`](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/remotedebuggingallowed) が無効の PC では動きません（`DevTools remote debugging is disallowed by the system admin` と出て止まります）。無効を勧めるセキュリティ基準（CIS Benchmark など）もあるので、最初に確かめてください。無効なら、2bykilt を使う PC だけ有効にできるかの相談が要ります。
 - **実行できるプログラムの制限**: AppLocker などで制限しているなら、`venv` の中の `python.exe`、`bykilt.exe`、`node.exe`（`venv\Lib\site-packages\playwright\driver`）の許可が要ります。`bykilt.exe` に署名はありません。代わりに `venv\Scripts\python -m bykilt` でも動きます。
 
+## Edge で確かめたこと
+
+変更のたびに、Windows Server 2025 に入っている実物の Edge で、Playwright のブラウザも ffmpeg もない状態にして、次を自動で確かめています。
+
+- 記録した操作の再生（画面あり、画面なし）。文字の入力、環境変数からのパスワード、選択、ファイルの添付、ダウンロード
+- 普通の操作（`browser-control`）。入力、選択、添付、ダウンロード、表の CSV 保存、画面の写真、[開けるサイトの制限](https://github.com/Nobukins/2bykilt/blob/2bykilt/docs/llms-txt.md)
+- [ログイン状態](https://github.com/Nobukins/2bykilt/blob/2bykilt/docs/login.md)の保存と使い回し
+
+相手は練習用のページです。実際の業務サイト、Windows 10 や 11 の PC、会社のポリシーがかかった Edge では確かめていないので、導入する PC で先に1件試してください。
+
+開けるサイトを制限すると、`blocked-domains.log` や失敗の理由に、業務サイトと関係のない `edge.microsoft.com` などが出ることがあります。Edge 自身が裏で行う通信を止めた記録で、操作には影響しません。
+
 ## 使えないもの
 
 - 録画: ffmpeg を入れていないので、録画なしで実行します。結果に `recording-skipped.log` が残ります。
-- 操作の記録（`bykilt record`）: Playwright の Chromium が要ります。ネットにつながる PC で記録し、`llms.txt` と `myscript` を移してください。記録した操作は、手順3で指定した Edge で再生します（Edge の実物ではまだ試していないので、先に1件試してください）。前の版で記録したスクリプトは、先に[一度だけ変換](https://github.com/Nobukins/2bykilt/blob/2bykilt/docs/record.md#前の版で記録したスクリプト)してください。
+- 操作の記録（`bykilt record`）: Playwright の Chromium が要ります。ネットにつながる PC で記録し、`llms.txt` と `myscript` を移してください。記録した操作は、手順3で指定した Edge で再生します。前の版で記録したスクリプトは、先に[一度だけ変換](https://github.com/Nobukins/2bykilt/blob/2bykilt/docs/record.md#前の版で記録したスクリプト)してください。
 - `git-script` と、外の `llms.txt` の取り込み: 接続先に届かなければ失敗します。
 - AI からの呼び出し（MCP）: 必要な部品を一式に入れていません。
 
