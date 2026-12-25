@@ -91,7 +91,7 @@ setx PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH "$env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PA
 
 相手は練習用のページです。実際の業務サイト、Windows 10 や 11 の PC、会社のポリシーがかかった Edge では確かめていないので、導入する PC で先に1件試してください。
 
-開けるサイトを制限すると、`blocked-domains.log` や失敗の理由に、業務サイトと関係のない `edge.microsoft.com` などが出ることがあります。Edge 自身が裏で行う通信を止めた記録で、操作には影響しません。
+開けるサイトを制限すると、`blocked-domains.log` や失敗の理由に、業務サイトと関係のない `edge.microsoft.com` などが出ることがあります。Edge 自身が裏で行う通信を止めた記録で、操作は続きます。危険なサイトを見分ける SmartScreen の問い合わせ（`nav-edge.smartscreen.microsoft.com`）も止まるので、許すサイトには信頼できるものだけを書いてください。
 
 ## 使えないもの
 
