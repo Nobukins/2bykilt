@@ -35,6 +35,7 @@ class Login:
     hours: int
     expires: float = 0.0
     state: dict[str, Any] | None = field(default=None, repr=False)  # None は、期限が切れて中身を消したもの
+    profile: str | None = None  # 「chrome/Profile 1」。普段のブラウザを使うとき。state には拡張機能の鍵だけが入る
 
     @property
     def usable(self) -> bool:
@@ -44,6 +45,17 @@ class Login:
     @property
     def until(self) -> str:
         return datetime.fromtimestamp(self.expires).strftime("%Y-%m-%d %H:%M")
+
+    @property
+    def how(self) -> str:
+        """一覧に出す、使い方の種類。"""
+        if not self.profile:
+            return "専用のブラウザ"
+        from bykilt.profile import label
+
+        if self.state is None:
+            return label(self.profile)
+        return f"{label(self.profile)}、{'許可を省く' if self.state.get('token') else '毎回許可する'}"
 
     def clean(self, text: str) -> str:
         """ログイン情報の値が混じっていたら伏せる。"""
@@ -177,19 +189,19 @@ def for_action(action: Action, urls: list[str]) -> Login | None:
             f"  bykilt login {name} でログインし直してください"
         )
     source = action.raw.get("source")
-    if source and _outside(login, str(source)):
+    if source and outside(login, str(source)):
         raise ActionError(
             f"{action.name}: ほかのサイトから取り込んだ操作には、ログイン「{name}」を使えません（取り込み元: {source}）。\n"
             "  手順を確かめて使うときは、llms.txt のこの操作から source の行を消してください"
         )
     for url in urls:
-        problem = _outside(login, url)
+        problem = outside(login, url)
         if problem:
             raise ActionError(f"{action.name}: ログイン「{name}」は {', '.join(login.sites)} 専用です。{problem}")
     return login
 
 
-def _outside(login: Login, url: str) -> str | None:
+def outside(login: Login, url: str) -> str | None:
     from bykilt.browser import url_problem
 
     problem = url_problem(url, [login.sites])
@@ -198,8 +210,10 @@ def _outside(login: Login, url: str) -> str | None:
     return problem
 
 
-def sign_in(name: str, url: str | None, extra_sites: list[str], hours: int | None) -> Login:
-    """画面にブラウザを出し、人がログインし終えたら状態を保存する。"""
+def sign_in(
+    name: str, url: str | None, extra_sites: list[str], hours: int | None, profile: str | None = None, no_ask: bool = False
+) -> Login:
+    """画面にブラウザを出し、人がログインし終えたら状態を保存する。profile があれば、普段のブラウザを使う約束を保存する。"""
     from playwright.sync_api import Error, sync_playwright
 
     from bykilt.browser import domain_rules, launch_options, parse_domains, site_gate, url_problem
@@ -211,7 +225,7 @@ def sign_in(name: str, url: str | None, extra_sites: list[str], hours: int | Non
         before = find(name)
         if before is None:
             raise ActionError(f"ログイン「{name}」は初めてです。--url でログイン画面のURLを指定してください")
-        url, sites, hours = before.url, before.sites, hours or before.hours
+        url, sites, hours, profile = before.url, before.sites, hours or before.hours, profile or before.profile
     else:
         try:
             host = urlsplit(url).hostname
@@ -228,6 +242,10 @@ def sign_in(name: str, url: str | None, extra_sites: list[str], hours: int | Non
         raise ActionError(problem)
     if not sys.stdin.isatty():
         raise ActionError("ログインは人が画面で行います。ターミナルから実行してください")
+    if profile:
+        return _use_profile(Login(name, url, sites, hours or DEFAULT_HOURS), profile, rules, no_ask)
+    if no_ask:
+        raise ActionError("--no-ask は、--profile と一緒に使います")
 
     with sync_playwright() as p, site_gate(rules) as gate:
         browser = p.chromium.launch(**launch_options(False), **(gate.launch_options() if gate else {}))
@@ -261,6 +279,55 @@ def sign_in(name: str, url: str | None, extra_sites: list[str], hours: int | Non
     return login
 
 
+def _use_profile(login: Login, choice: str, rules: list[list[str]], no_ask: bool) -> Login:
+    """何が使えるようになるかを見せて確かめ、一度つないで、ログイン済みの画面が出ることを人が見てから保存する。"""
+    import getpass
+
+    from playwright.sync_api import Error, sync_playwright
+
+    from bykilt import profile
+
+    login.profile = profile.choose(choice)
+    refused = profile.problem(login, rules, [])
+    if refused:
+        raise ActionError(refused)
+    print(f"普段お使いの {profile.label(login.profile)}を、ログインしたまま操作に使います。")
+    print(f"  使う操作: llms.txt に login: {login.name} と書いたものだけ（今から{login.hours}時間）")
+    print(f"  操作するサイト: {', '.join(login.sites)} だけ")
+    print("  知っておくこと: 拡張機能の仕組みの上では、このプロファイルでログイン中のすべてのサイトに手が届きます。")
+    print("  Cookie やパスワードは写しません。操作は、サイトの記録では自分がしたことになります。")
+    if no_ask:
+        print("  毎回の許可を省きます。鍵をこのPCに保存するので、期限まで、確認なしで実行できるようになります。")
+    try:
+        if input("続けますか？ [y/N] ").strip().lower() not in ("y", "yes"):
+            raise ActionError("やめました。何も保存していません")
+        token = ""
+        if no_ask:
+            print("ブラウザで拡張機能（Playwright Extension）のアイコンを押し、Token の欄の文字を写して、ここに貼ってください。")
+            token = getpass.getpass("Token（画面には出ません）: ").strip().rpartition("=")[2]
+            if not re.fullmatch(r"[\w-]{20,200}", token):
+                raise ActionError("拡張機能の Token の形ではありません。何も保存していません")
+        login.state = {"cookies": [], "origins": [], "token": token}
+        with sync_playwright() as p, profile.connect(p, login) as (_, page):
+            try:
+                page.goto(login.url, wait_until="commit")
+            except Error as e:
+                raise ActionError(login.clean(f"画面を開けませんでした: {str(e).splitlines()[0]}")) from None
+            print("新しいタブを開きました。ログインを求められたら、ふつうにログインしてください。")
+            print("ログインした後の画面が出たら、タブは開いたまま、ここで Enter を押してください。やめるときは Ctrl+C です。")
+            input()
+            try:
+                page.wait_for_timeout(1)  # 待っている間に移った先を受け取る
+                profile.wait_for_site(page, login, 5000)
+            except Error:
+                raise ActionError("タブが先に閉じられたので保存していません。開いたまま Enter を押してください") from None
+    except (EOFError, KeyboardInterrupt):
+        raise ActionError("やめました。何も保存していません") from None
+    login.expires = time.time() + login.hours * 3600
+    save(login)
+    return login
+
+
 def _wait_for_person(name: str, sites: list[str]) -> None:
     print(f"開いたブラウザでログインしてください（{', '.join(sites)} の状態だけを「{name}」として保存します）。")
     print("ログインした後の画面が出たら、ブラウザは開いたまま、ここで Enter を押してください。やめるときは Ctrl+C です。")
@@ -290,6 +357,7 @@ def _only(state: Any, sites: list[str]) -> tuple[dict[str, Any], list[str]]:
 def _tokens(state: dict[str, Any]) -> Iterator[str]:
     """伏せる値。Cookie と localStorage の値のうち、鍵らしい長さのもの（JSON なら中の値も）。"""
     values: list[Any] = [c["value"] for c in state["cookies"]]
+    values += [state["token"]] if state.get("token") else []
     values += [item["value"] for o in state["origins"] for item in o["localStorage"]]
     while values:
         value = values.pop()
