@@ -256,3 +256,13 @@ def test_running_state_and_no_double_press(tmp_path):
         page.go_back()
         assert page.locator("form button:enabled").count() == 2 and running.is_hidden()
         browser.close()
+
+
+def test_confirm_shows_the_value_written_in_the_steps(tmp_path):
+    text = (
+        "actions:\n  - name: pay\n    type: script\n    params: [{name: amount}]\n"
+        "    command: python -c \"import sys; print(sys.argv[1])\" ${params.amount|9999}\n"
+    )
+    with ui(tmp_path, text) as base:
+        page = request(base + "/run/pay", {"amount": ""}, Origin=base)[1]
+        assert "手順に書かれた値を使います: 9999" in page

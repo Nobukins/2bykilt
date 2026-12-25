@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from bykilt.actions import Action, ActionError, Param, find, load
 from bykilt.approve import effect_label, is_read_only
-from bykilt.mcp_server import MAX_WAITING, _visible, secret_names
+from bykilt.mcp_server import MAX_WAITING, _visible, secret_names, shown_values
 
 _LOCK = threading.Lock()  # 同時に1つだけ実行する
 
@@ -81,11 +81,9 @@ RUNNING = "<span class=running role=status hidden>実行中… <span class=secon
 
 def _confirm_page(action: Action, params: dict[str, str], token: str, note: str = "") -> bytes:
     """実行する前に人に見せる画面。省略された値も既定値で見せる。過不足や未承認は、聞く前に ActionError にする。"""
-    hidden = secret_names(action)
-    values = action.resolve_params(params)
-    shown = {**{p.name: "" for p in action.params}, **values}
+    shown = shown_values(action, action.resolve_params(params))
     rows = "".join(
-        f"<p>{html.escape(_visible(k))}: <b class=value>{html.escape(('***' if k in hidden else _visible(v)) if v else '（空欄）')}</b></p>"
+        f"<p>{html.escape(k)}: <b class=value>{html.escape(v)}</b></p>"
         for k, v in shown.items()
     )
     description = f"<p>説明: {html.escape(_visible(action.description))}</p>" if action.description else ""

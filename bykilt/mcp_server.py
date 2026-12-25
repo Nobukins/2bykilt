@@ -15,11 +15,12 @@ import os
 import re
 import secrets
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bykilt import __version__
-from bykilt.actions import BROWSER, Action, ActionError, load
+from bykilt.actions import _PLACEHOLDER, BROWSER, Action, ActionError, load
 from bykilt.approve import is_read_only
 from bykilt.runner import run
 
@@ -61,14 +62,38 @@ def _visible(text: str) -> str:
     return "".join(c if c.isprintable() or c == "\u3000" else ascii(c)[1:-1] for c in text)
 
 
+def _texts(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list)):
+        for item in value.values() if isinstance(value, dict) else value:
+            yield from _texts(item)
+
+
+def shown_values(action: Action, values: dict[str, str]) -> dict[str, str]:
+    """承認する人に見せる値。空の値の代わりに、手順の中の ${params.x|代わり} が使われるなら、それも見せる。"""
+    hidden = secret_names(action)
+    used: dict[str, list[str]] = {}
+    for key, instead in (m.groups() for text in _texts(action.raw) for m in _PLACEHOLDER.finditer(text)):
+        name = key.removeprefix("params.")
+        if name != key and instead and not values.get(name) and _visible(instead) not in used.setdefault(name, []):
+            used[name].append(_visible(instead))
+    shown = {}
+    for name in dict.fromkeys([*(p.name for p in action.params), *values, *used]):
+        text = _visible(values.get(name, "")) or "（空欄）"
+        if name in used:
+            text = f"（空欄なので、手順に書かれた値を使います: {'、'.join(used[name])}）"
+        shown[_visible(name)] = "***" if name in hidden and (values.get(name) or name in used) else text
+    return shown
+
+
 def approval_message(action: Action, params: dict[str, str]) -> str:
     """承認する人に見せる文。省略された引数も既定値で見せる。過不足があれば、人に聞く前に ActionError にする。"""
-    hidden = secret_names(action)
     lines = [f"AI が操作「{_visible(action.name)}」を実行しようとしています。"]
     if action.description:
         lines.append(f"説明: {_visible(action.description)}")
-    values = action.resolve_params(params)
-    lines += [f"・{_visible(k)}: {'***' if k in hidden else _visible(v)}" for k, v in values.items()]
+    values = shown_values(action, action.resolve_params(params))
+    lines += [f"・{name}: {text}" for name, text in values.items()]
     if not values:
         lines.append("渡す値はありません。")
     lines.append("この内容で実行してよければ承認してください。")
