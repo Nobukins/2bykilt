@@ -178,9 +178,10 @@ def test_imported_or_shadowing_file_changes_fingerprint(site, name, text):
 
 
 def test_layout_and_newlines_do_not_change_fingerprint(site):
-    before = approve.fingerprint(_hello(site))
     path = site / "tools" / "hello.py"
-    path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    path.write_bytes(MARK.encode())
+    before = approve.fingerprint(_hello(site))
+    path.write_bytes(MARK.replace("\n", "\r\n").encode())
     text = SCRIPT.replace("    description: あいさつ\n", "").replace("    params:", "    description: あいさつ  # メモ\n    params:")
     (site / "llms.txt").write_text(text, encoding="utf-8")
     assert approve.fingerprint(_hello(site)) == before
