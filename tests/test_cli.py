@@ -1,4 +1,6 @@
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -91,3 +93,20 @@ def test_run_browser_flow_in_chromium(tmp_path, capsys):
     data = json.loads(Path(extract).read_text(encoding="utf-8"))
     assert data["results"][0]["items"][0]["text"] == "Hello bykilt"
     assert data["results"][1]["items"][0]["text"] == "searched:a b"
+
+
+@pytest.mark.parametrize("argv", [["list"], ["run", "a"], ["batch", "a", "--csv", "x.csv"]])
+def test_missing_llms_is_explained_in_japanese(tmp_path, capsys, argv):
+    assert main(["--llms", str(tmp_path / "llms.txt"), *argv]) == 2
+    err = capsys.readouterr().err
+    assert "見つかりません" in err and "--llms" in err
+
+
+@pytest.mark.parametrize(("encoding", "expected"), [("cp1252", "utf-8"), ("cp932", "cp932")])
+def test_japanese_output_to_a_pipe(tmp_path, encoding, expected):
+    # 英語版 Windows のパイプは cp1252 で日本語を書けず、日本語版は cp932 で絵文字を書けない
+    llms = _write(tmp_path, "actions:\n  - name: a\n    type: script\n    description: 見出し🎉\n    command: echo hi\n")
+    env = {**os.environ, "PYTHONIOENCODING": encoding, "PYTHONUTF8": "0"}
+    proc = subprocess.run([sys.executable, "-m", "bykilt", "--llms", str(llms), "list"], env=env, capture_output=True)
+    assert proc.returncode == 0, proc.stderr
+    assert "見出し" in proc.stdout.decode(expected)
