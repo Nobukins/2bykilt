@@ -1,15 +1,16 @@
-"""bykilt コマンド: list / run / record / import / ui。"""
+"""bykilt コマンド: list / run / batch / record / import / ui。"""
 
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import sys
 from pathlib import Path
 
 from bykilt import __version__
-from bykilt.actions import ActionError, find, load
+from bykilt.actions import Action, ActionError, find, load
 
 USAGE_EXAMPLES = """例:
   bykilt ui
@@ -17,6 +18,7 @@ USAGE_EXAMPLES = """例:
   bykilt run get-title
   bykilt run search-nogtips --query "業務効率化"
   bykilt run search-nogtips -p query=業務効率化 --json
+  bykilt batch search-nogtips --csv 一覧.csv --dry-run
   bykilt record https://example.com --name my-flow
   bykilt import https://example.com/llms.txt
 """
@@ -42,6 +44,15 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--headed", action="store_true", help="ブラウザを画面に出す")
     run.add_argument("--no-video", action="store_true", help="録画しない")
     run.add_argument("--json", action="store_true", help="結果を JSON で出す（エージェント向け）")
+
+    bat = sub.add_parser("batch", parents=[common], help="一覧表（CSV）の1行を1回として、まとめて実行")
+    bat.add_argument("name")
+    source = bat.add_mutually_exclusive_group(required=True)
+    source.add_argument("--csv", metavar="一覧.csv", help="1行目がパラメータ名の CSV（UTF-8 か Shift_JIS）")
+    source.add_argument("--retry-failed", metavar="results.csv", help="前回の結果を渡し、成功していない行だけやり直す")
+    bat.add_argument("--dry-run", action="store_true", help="実行せずに、列の過不足と空の必須セルを調べる")
+    bat.add_argument("--headed", action="store_true", help="ブラウザを画面に出す")
+    bat.add_argument("--no-video", action="store_true", help="録画しない")
 
     rec = sub.add_parser("record", parents=[common], help="Playwright codegen で操作を記録してアクションにする")
     rec.add_argument("url")
@@ -82,7 +93,35 @@ def _extra_params(rest: list[str]) -> dict[str, str]:
     return params
 
 
+def _prepare_output() -> None:
+    """日本語を書けない出力先（英語版 Windows のパイプなど）を UTF-8 にし、書けない文字で落ちないようにする。"""
+    for stream in (sys.stdout, sys.stderr):
+        if not isinstance(stream, io.TextIOWrapper):
+            continue
+        try:
+            "日本語".encode(stream.encoding)
+        except UnicodeEncodeError:
+            stream.reconfigure(encoding="utf-8")
+        else:
+            stream.reconfigure(errors="backslashreplace")
+
+
+def _load(llms: Path) -> list[Action]:
+    if not llms.exists():
+        raise ActionError(_no_llms(llms))
+    return load(llms)
+
+
+def _no_llms(llms: Path) -> str:
+    return (
+        f"アクション定義のファイルが見つかりません: {llms}\n"
+        "  llms.txt のあるフォルダで実行するか、--llms で場所を指定してください。\n"
+        "  新しく作るなら: bykilt record https://example.com --name my-flow"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
+    _prepare_output()
     ap = _parser()
     argv = sys.argv[1:] if argv is None else argv
     if not argv:  # 引数なしで起動したら画面を開く（一般ユーザー向け）
@@ -99,11 +138,15 @@ def main(argv: list[str] | None = None) -> int:
             params = dict(p.split("=", 1) for p in args.param if "=" in p)
             params.update(_extra_params(rest))
             return _run(llms, root, args, params)
+        if args.cmd == "batch":
+            return _batch(llms, root, args)
         if args.cmd == "record":
             return _record(llms, root, args)
         if args.cmd == "ui":
             from bykilt.ui import serve
 
+            if not llms.exists():
+                print(_no_llms(llms), file=sys.stderr)
             serve(llms, Path(args.artifacts), args.host, args.port, args.headed, not args.no_open)
             return 0
         if args.cmd == "import":
@@ -119,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _list(llms: Path, as_json: bool) -> int:
-    actions = load(llms)
+    actions = _load(llms)
     if as_json:
         rows = [
             {"name": a.name, "type": a.type, "description": a.description,
@@ -137,7 +180,7 @@ def _list(llms: Path, as_json: bool) -> int:
 def _run(llms: Path, root: Path, args: argparse.Namespace, params: dict[str, str]) -> int:
     from bykilt.runner import run
 
-    action = find(load(llms), args.name)
+    action = find(_load(llms), args.name)
     result = run(action, params, root=root, artifacts=Path(args.artifacts), headless=not args.headed, record_video=not args.no_video)
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -148,6 +191,21 @@ def _run(llms: Path, root: Path, args: argparse.Namespace, params: dict[str, str
     else:
         print(f"NG  {action.name}: {result['error']}", file=sys.stderr)
     return 0 if result["ok"] else 1
+
+
+def _batch(llms: Path, root: Path, args: argparse.Namespace) -> int:
+    from bykilt.batch import run_batch
+
+    return run_batch(
+        find(_load(llms), args.name),
+        Path(args.csv or args.retry_failed),
+        retry=args.csv is None,
+        dry_run=args.dry_run,
+        root=root,
+        artifacts=Path(args.artifacts),
+        headless=not args.headed,
+        record_video=not args.no_video,
+    )
 
 
 def _record(llms: Path, root: Path, args: argparse.Namespace) -> int:
