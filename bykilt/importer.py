@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -20,11 +21,18 @@ def source_url(url: str) -> str:
     return url
 
 
+class _HttpsOnly(urllib.request.HTTPRedirectHandler):
+    """途中に http:// を1回でも挟む転送は、そこで中身をすり替えられるので断る。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.lower().startswith("https://"):
+            raise ActionError(f"https:// 以外へ転送されたので取り込みません: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def fetch(url: str) -> list[Action]:
     req = urllib.request.Request(source_url(url), headers={"User-Agent": "2bykilt"})
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        if not resp.geturl().startswith("https://"):
-            raise ActionError(f"https:// 以外へ転送されたので取り込みません: {resp.geturl()}")
+    with urllib.request.build_opener(_HttpsOnly).open(req, timeout=15) as resp:
         return parse(resp.read(1_000_000).decode("utf-8"))
 
 
@@ -33,6 +41,28 @@ def _opened_urls(action: Action) -> list[str]:
     if action.type == BROWSER:
         urls += [s.get("url") for s in action.flow if isinstance(s, dict) and ("url" in s or s.get("action") == "command")]
     return [str(u) for u in urls]
+
+
+_ONLY_PARAM = re.compile(r"\$\{params\.([^|}]+)\}")
+
+
+def _refuse_chosen_files(action: Action) -> None:
+    """手元のどのファイルを送るかを、取得元が決めている操作を断る。使う人が値で渡すものだけを認める。"""
+    if action.type != BROWSER:
+        return
+    asked = {p.name for p in action.params if p.default is None}
+    for step in action.flow:
+        if not isinstance(step, dict):
+            continue
+        if "${" in str(step.get("action")):
+            raise ActionError("手順名（action）が値で変わるので、何をするか確かめられません")
+        if step.get("action") != "upload":
+            continue
+        path = step.get("path")
+        for item in path if isinstance(path, list) else [path]:
+            found = _ONLY_PARAM.fullmatch(str(item))
+            if not found or found[1] not in asked:
+                raise ActionError(f"手元のファイルを、取得元が決めた場所から送ろうとします: {item}")
 
 
 def _host(url: str) -> str:
@@ -83,6 +113,7 @@ def merge(local: list[Action], remote: list[Action], strategy: str, allow_script
             notes.append(f"skip {a.name}: {a.type} は手元でコマンドを動かすので --allow-scripts が必要です")
             continue
         try:
+            _refuse_chosen_files(a)
             others = _other_hosts([_host(u) for u in _opened_urls(a)], source)
         except ActionError as e:
             notes.append(f"skip {a.name}: {e}")
