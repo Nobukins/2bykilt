@@ -78,7 +78,7 @@ setx PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH "$env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PA
 
 ## 導入前に情報システム部門に確かめること
 
-- **Edge のリモートデバッグ**: 2bykilt は Edge をリモートデバッグの機能で動かします。グループポリシー [`RemoteDebuggingAllowed`](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/remotedebuggingallowed) が無効の PC では動きません。無効を勧めるセキュリティ基準もあるので、先に確かめてください。
+- **Edge のリモートデバッグ**: 2bykilt は Edge をリモートデバッグの機能で動かします。グループポリシー [`RemoteDebuggingAllowed`](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/remotedebuggingallowed) が無効の PC では動きません（`DevTools remote debugging is disallowed by the system admin` と出て止まります）。無効を勧めるセキュリティ基準（CIS Benchmark など）もあるので、最初に確かめてください。無効なら、2bykilt を使う PC だけ有効にできるかの相談が要ります。
 - **実行できるプログラムの制限**: AppLocker などで制限しているなら、`venv` の中の `python.exe`、`bykilt.exe`、`node.exe`（`venv\Lib\site-packages\playwright\driver`）の許可が要ります。`bykilt.exe` に署名はありません。代わりに `venv\Scripts\python -m bykilt` でも動きます。
 
 ## 使えないもの

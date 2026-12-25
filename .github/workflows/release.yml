@@ -109,6 +109,7 @@ jobs:
           made = dist / f"{name}.zip"
           (dist / f"{made.name}.sha256").write_text(line(made, dist), encoding="ascii", newline="\n")
           PY
+          cat kit/SHA256SUMS.txt dist/*.sha256
 
       - name: 手順書どおりに入れて動かす
         shell: powershell
@@ -139,20 +140,6 @@ jobs:
           venv\Scripts\bykilt run check; Check "bykilt run"
           $text = Get-Content -Raw -Encoding UTF8 (Get-Item artifacts\runs\*\extract-*.json).FullName
           if ($text -notmatch "2bykilt OK") { throw "unexpected result: $text" }
-
-      - name: 実験 RemoteDebuggingAllowed=0
-        if: matrix.python == '3.13'
-        continue-on-error: true
-        shell: powershell
-        run: |
-          Set-Location (Join-Path $env:RUNNER_TEMP "2bykilt")
-          New-Item -Force HKLM:\SOFTWARE\Policies\Microsoft\Edge | Out-Null
-          Set-ItemProperty HKLM:\SOFTWARE\Policies\Microsoft\Edge RemoteDebuggingAllowed 0 -Type DWord
-          $env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
-          venv\Scripts\bykilt run check
-          echo "POLICY-RESULT headless exit=$LASTEXITCODE"
-          venv\Scripts\bykilt run check --headed
-          echo "POLICY-RESULT headed exit=$LASTEXITCODE"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
