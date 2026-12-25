@@ -164,6 +164,31 @@ def test_env_names_differ_for_japanese_scripts(tmp_path):
             'chromium.launch(headless=HEADLESS, executable_path="C:/chrome.exe")',
             "chromium.launch(headless=HEADLESS, executable_path=os.environ.get(\"PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH\") or 'C:/chrome.exe')",
         ),
+        # 引数の数にかかわらず、足した引数の間にカンマが入る
+        (
+            'chromium.launch()',
+            'chromium.launch(headless=os.environ.get("BYKILT_HEADLESS") == "1", executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH") or None)',
+        ),
+        (
+            'chromium.launch(headless=False)',
+            'chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH") or None, headless=os.environ.get("BYKILT_HEADLESS") == "1")',
+        ),
+        (
+            'chromium.launch(slow_mo=50, args=["--mute-audio"])',
+            'chromium.launch(headless=os.environ.get("BYKILT_HEADLESS") == "1", executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH") or None, slow_mo=50, args=["--mute-audio"])',
+        ),
+        (
+            'chromium.launch(slow_mo=50, headless=False, timeout=9)',
+            'chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH") or None, slow_mo=50, headless=os.environ.get("BYKILT_HEADLESS") == "1", timeout=9)',
+        ),
+        (
+            'chromium.launch_persistent_context("d")',
+            'chromium.launch_persistent_context("d", headless=os.environ.get("BYKILT_HEADLESS") == "1", executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH") or None, record_video_dir=bykilt_video_dir())',
+        ),
+        (
+            'chromium.launch_persistent_context("d", slow_mo=50)',
+            'chromium.launch_persistent_context("d", headless=os.environ.get("BYKILT_HEADLESS") == "1", executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH") or None, record_video_dir=bykilt_video_dir(), slow_mo=50)',
+        ),
         ("firefox.launch(headless=False)", 'firefox.launch(headless=os.environ.get("BYKILT_HEADLESS") == "1")'),
         # 前の版の bykilt が変換したスクリプト
         ('new_context(record_video_dir=os.environ.get("BYKILT_RUN_DIR"))', "new_context(record_video_dir=bykilt_video_dir())"),
