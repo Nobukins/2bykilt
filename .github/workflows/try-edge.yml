@@ -1,0 +1,30 @@
+# 試し用。マージしない
+name: Try real Edge
+on:
+  push:
+    branches: [try/real-edge]
+permissions:
+  contents: read
+jobs:
+  edge:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - name: Edge tests
+        run: python -m pytest -p no:cacheprovider -v --durations=10 --basetemp=edge-out tests/test_edge.py
+      - name: Everything on Edge
+        if: always()
+        shell: pwsh
+        run: |
+          $env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          (Get-Item $env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH).VersionInfo.ProductVersion
+          python -m pytest -p no:cacheprovider -q --basetemp=all-out
+      - name: Blocked hosts
+        if: always()
+        shell: pwsh
+        run: Get-ChildItem -Recurse -Filter blocked-domains.log edge-out, all-out | ForEach-Object { $_.FullName; Get-Content $_.FullName }
