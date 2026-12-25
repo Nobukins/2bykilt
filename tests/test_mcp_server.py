@@ -395,3 +395,19 @@ def test_missing_sdk_is_explained(llms, monkeypatch, capsys):
     monkeypatch.setitem(sys.modules, "mcp.server", None)
     assert mcp_server.main(["--llms", str(llms)]) == 2
     assert "pip install" in capsys.readouterr().err
+
+
+def test_approval_shows_the_value_written_in_the_steps():
+    """空の値の代わりに手順の中の値が使われるときは、承認する人に、実際に使う値を見せる。"""
+    def message(params, **given):
+        flow = [{"action": "fill_form", "selector": "#a", "value": '${params.amount|99"99\n}'}, {"value": "${params.pin|1234}"}]
+        raw = {"name": "a", "type": "browser-control", "params": params, "flow": flow}
+        return mcp_server.approval_message(parse(json.dumps({"actions": [raw]}))[0], given)
+
+    names = [{"name": "amount"}, {"name": "pin", "secret": True}, {"name": "memo"}]
+    for text in (message(names), message(names, amount="")):
+        assert '・amount: （空欄なので、手順に書かれた値を使います: 99"99\\n）' in text
+        assert "・pin: ***" in text and "1234" not in text
+        assert "・memo: （空欄）" in text
+    assert "・amount: 100\n" in message(names, amount="100")
+    assert "99" in message([]), "params に書いていない名前も見せる"
