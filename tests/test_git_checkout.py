@@ -1,4 +1,4 @@
-"""git-script が、version に書いたとおりの中身を取ってくることを確かめる。"""
+"""git-script が、version に書いたとおりの中身を取り、保存先も正しいことを確かめる。"""
 
 import subprocess
 from pathlib import Path
@@ -89,8 +89,9 @@ def test_run_git_script_pinned_to_a_commit(repo, tmp_path):
         assert "one" in fh.read()
 
 
-def test_files_saved_by_git_script_go_to_the_run_folder(repo, tmp_path, monkeypatch):
-    """既定の保存先 ./artifacts のように、相対パスで渡しても結果フォルダに入る。"""
+@pytest.mark.parametrize("kind", ["git-script", "script"])
+def test_saved_files_go_to_the_run_folder(repo, tmp_path, monkeypatch, kind):
+    """既定の ./artifacts のような相対パスで、別のフォルダから実行しても、結果フォルダに入る。"""
     (tmp_path / "origin" / "save.py").write_text(
         "import os, pathlib\n"
         "for key in ('RECORDING_PATH', 'BYKILT_RUN_DIR'):\n"
@@ -98,11 +99,9 @@ def test_files_saved_by_git_script_go_to_the_run_folder(repo, tmp_path, monkeypa
         encoding="utf-8",
     )
     repo.commit("one")
-    action = parse(
-        f"actions:\n  - name: save\n    type: git-script\n    git: {URL}\n    command: python save.py\n"
-    )[0]
+    action = parse(f"actions:\n  - name: save\n    type: {kind}\n    git: {URL}\n    command: python save.py\n")[0]
     monkeypatch.chdir(tmp_path)
-    result = run(action, {}, root=tmp_path, artifacts=Path("artifacts"))
+    result = run(action, {}, root=tmp_path / "origin", artifacts=Path("artifacts"))
     assert result["ok"], result
     names = {p.name for p in Path(result["run_dir"]).iterdir()}
     assert {"RECORDING_PATH.txt", "BYKILT_RUN_DIR.txt"} <= names
