@@ -6,6 +6,7 @@ bykilt ui で起動し、アクションを選んでパラメータを入れて�
 from __future__ import annotations
 
 import html
+import ipaddress
 import mimetypes
 import threading
 import webbrowser
@@ -13,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from bykilt.actions import ActionError, find, load
+from bykilt.actions import Action, ActionError, Param, find, load
 
 _LOCK = threading.Lock()  # 同時に1つだけ実行する
 
@@ -27,10 +28,36 @@ h1{font-size:22px;margin:0 0 4px}p.sub{color:var(--muted);margin:0 0 20px}
 .card h2{font-size:16px;margin:0}.meta{color:var(--muted);font-size:13px}
 form{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-top:10px}
 label{display:flex;flex-direction:column;font-size:13px;color:var(--muted)}
-input[type=text]{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);min-width:180px}
+input{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);min-width:180px}
 button{padding:7px 14px;border:0;border-radius:6px;background:var(--accent);color:#fff;font-weight:600;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}.running{color:var(--accent);font-weight:600}.running[hidden]{display:none}
+label b{color:var(--fg);font-weight:600}
 .ok{color:var(--ok)}.ng{color:var(--ng)}pre{white-space:pre-wrap;overflow-x:auto;font-size:13px}
 a{color:var(--accent)}img{max-width:100%;border:1px solid var(--line);border-radius:6px}
+"""
+
+# 実行は1つずつなので、押したらすべての実行ボタンを止め、結果の画面に変わるまで経過秒を出す
+SCRIPT = """
+const buttons = document.querySelectorAll("form button");
+let timer = null;
+function reset() {
+  clearInterval(timer);
+  timer = null;
+  buttons.forEach(b => { b.disabled = false; });
+  document.querySelectorAll(".running").forEach(r => { r.hidden = true; });
+}
+document.addEventListener("submit", e => {
+  if (timer !== null) { e.preventDefault(); return; }
+  const started = Date.now();
+  const running = e.target.querySelector(".running");
+  const seconds = running.querySelector(".seconds");
+  seconds.textContent = "0";
+  running.hidden = false;
+  buttons.forEach(b => { b.disabled = true; });
+  timer = setInterval(() => { seconds.textContent = Math.floor((Date.now() - started) / 1000); }, 250);
+});
+// 「戻る」で開き直したときに、止めたボタンが残らないようにする
+window.addEventListener("pageshow", e => { if (e.persisted) reset(); });
 """
 
 
@@ -42,7 +69,53 @@ def _page(title: str, body: str) -> bytes:
     ).encode("utf-8")
 
 
-def make_handler(llms: Path, artifacts: Path, headed: bool):
+def _is_secret(action: Action, param: Param) -> bool:
+    return any(bool(p.get("secret")) for p in action.raw.get("params") or [] if str(p["name"]) == param.name)
+
+
+def _field(action: Action, p: Param) -> str:
+    name = html.escape(p.name)
+    note = p.description
+    if _is_secret(action, p):
+        # 既定値はページのソースに出さず、空欄のまま送れば使われることだけを伝える
+        kind, value, required = "password", "", p.required and p.default is None
+        if p.default:
+            note += "（空欄なら既定値を使います）"
+    else:
+        kind, value, required = "text", p.default or "", p.required
+    return (
+        f"<label><b>{name}{' *' if required else ''}</b>"
+        f"{f'<span>{html.escape(note)}</span>' if note else ''}"
+        f"<input type={kind} name='{name}' value='{html.escape(value)}' autocomplete=off"
+        f"{' required' if required else ''}></label>"
+    )
+
+
+def _given(action: Action, form: dict[str, str]) -> dict[str, str]:
+    """空欄は未入力として扱う。ただし、見えていた既定値を消したときは空のまま渡す。"""
+    cleared = {p.name for p in action.params if p.default and not _is_secret(action, p)}
+    return {k: v for k, v in form.items() if v != "" or k in cleared}
+
+
+def _own_host(header: str, host: str) -> bool:
+    """Host がこの画面の宛先か。IP か localhost か --host の名前だけを認める。
+
+    別サイトが自分のドメインを 127.0.0.1 に向け直しても、Host にはそのドメイン名が残る。
+    """
+    try:
+        name = urlparse(f"//{header}").hostname or ""
+    except ValueError:
+        return False
+    if name in ("localhost", host.lower()):
+        return True
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return True
+
+
+def make_handler(llms: Path, artifacts: Path, headed: bool, host: str = "127.0.0.1"):
     root = llms.resolve().parent
 
     class Handler(BaseHTTPRequestHandler):
@@ -53,10 +126,20 @@ def make_handler(llms: Path, artifacts: Path, headed: bool):
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Frame-Options", "DENY")  # 別サイトに埋め込んで押させる手口を防ぐ
             self.end_headers()
             self.wfile.write(body)
 
+        def _refuse(self) -> None:
+            self._send(
+                _page("実行できません", "<p class=ng>この画面以外からの要求なので断りました。</p>"
+                      "<p>bykilt ui が表示したアドレスを開いて操作してください。</p>"),
+                403,
+            )
+
         def do_GET(self):
+            if not _own_host(self.headers.get("Host", ""), host):
+                return self._refuse()
             url = urlparse(self.path)
             if url.path == "/":
                 return self._send(self._index())
@@ -65,20 +148,29 @@ def make_handler(llms: Path, artifacts: Path, headed: bool):
             self._send(_page("Not found", "<p>見つかりません</p>"), 404)
 
         def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length)
+            sent_to = self.headers.get("Host", "")
+            # ブラウザは POST に必ず Origin を付けるので、ない要求も画面からではない
+            if not _own_host(sent_to, host) or self.headers.get("Origin") != f"http://{sent_to}":
+                return self._refuse()
             url = urlparse(self.path)
             if not url.path.startswith("/run/"):
                 return self._send(_page("Not found", "<p>見つかりません</p>"), 404)
             name = unquote(url.path[len("/run/"):])
-            length = int(self.headers.get("Content-Length") or 0)
-            form = {k: v[0] for k, v in parse_qs(self.rfile.read(length).decode("utf-8")).items() if v and v[0] != ""}
+            form = {k: v[0] for k, v in parse_qs(body.decode("utf-8"), keep_blank_values=True).items()}
             from bykilt.runner import run
 
             try:
                 action = find(load(llms), name)
             except ActionError as e:
                 return self._send(_page("エラー", f"<p class=ng>{html.escape(str(e))}</p><p><a href='/'>戻る</a></p>"), 400)
-            with _LOCK:
-                result = run(action, form, root=root, artifacts=artifacts, headless=not headed)
+            if not _LOCK.acquire(blocking=False):
+                return self._send(_page("実行中", "<p class=ng>ほかの操作を実行中です。終わってからもう一度押してください。</p><p><a href='/'>戻る</a></p>"), 409)
+            try:
+                result = run(action, _given(action, form), root=root, artifacts=artifacts, headless=not headed)
+            finally:
+                _LOCK.release()
             self._send(self._result(result))
 
         def _index(self) -> bytes:
@@ -88,21 +180,17 @@ def make_handler(llms: Path, artifacts: Path, headed: bool):
                 return _page("2bykilt", f"<h1>2bykilt</h1><p class=ng>{html.escape(str(e))}</p>")
             cards = []
             for a in actions:
-                fields = "".join(
-                    f"<label>{html.escape(p.name)}{' *' if p.required else ''}"
-                    f"<input type=text name='{html.escape(p.name)}' placeholder='{html.escape(p.default or p.description)}'"
-                    f"{' required' if p.required else ''}></label>"
-                    for p in a.params
-                )
+                fields = "".join(_field(a, p) for p in a.params)
                 cards.append(
                     f"<div class=card><h2>{html.escape(a.name)}</h2>"
                     f"<div class=meta>{html.escape(a.type)}{' · ' + html.escape(a.description) if a.description else ''}</div>"
-                    f"<form method=post action='/run/{quote(a.name)}'>{fields}<button>実行</button></form></div>"
+                    f"<form method=post action='/run/{quote(a.name)}'>{fields}<button>実行</button>"
+                    f"<span class=running role=status hidden>実行中… <span class=seconds aria-hidden=true>0</span> 秒</span></form></div>"
                 )
             return _page(
                 "2bykilt",
                 f"<h1>2bykilt</h1><p class=sub>{html.escape(str(llms))} のアクション {len(actions)} 件。"
-                f"実行すると Chromium が動き、結果は {html.escape(str(artifacts))}/runs に残ります。</p>" + "".join(cards),
+                f"実行すると Chromium が動き、結果は {html.escape(str(artifacts))}/runs に残ります。</p>" + "".join(cards) + f"<script>{SCRIPT}</script>",
             )
 
         def _result(self, result: dict) -> bytes:
@@ -136,7 +224,7 @@ def make_handler(llms: Path, artifacts: Path, headed: bool):
 
 
 def serve(llms: Path, artifacts: Path, host: str = "127.0.0.1", port: int = 7788, headed: bool = False, open_browser: bool = True) -> None:
-    server = ThreadingHTTPServer((host, port), make_handler(llms, artifacts, headed))
+    server = ThreadingHTTPServer((host, port), make_handler(llms, artifacts, headed, host))
     url = f"http://{host}:{server.server_address[1]}/"
     print(f"2bykilt UI: {url}  (Ctrl+C で終了)")
     if open_browser:
