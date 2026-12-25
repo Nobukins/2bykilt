@@ -1,0 +1,8 @@
+body { font-family: "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; line-height: 1.7; color: #222; }
+nav a { margin-right: 1rem; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid #bbb; padding: .4rem .7rem; text-align: left; }
+input { display: block; box-sizing: border-box; width: 100%; margin: .4rem 0 .8rem; padding: .4rem; font: inherit; }
+button { padding: .4rem 1.2rem; font: inherit; }
+.note { color: #666; font-size: .9rem; }
+[hidden] { display: none; }
