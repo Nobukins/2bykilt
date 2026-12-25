@@ -2,23 +2,74 @@
 
 # 2bykilt
 
-ブラウザでいつもやる操作を `llms.txt` に YAML で書いておき、コマンド1つか画面のボタン1つで Chromium に実行させる道具です。操作は Playwright codegen で記録すればよく、コードを書かなくても始められます。
+毎週くり返しているブラウザ作業を、一度書いておけば何度でも同じように実行できる道具です。操作はコマンド1つか画面のボタン1つで Chromium が実行し、取り出した内容や画面の画像をファイルに残します。実行のたびに AI に考えさせないので、毎回同じ手順で動きます。
+
+| こんな仕事に | 実例 |
+|---|---|
+| 取引先の公開ページから、お知らせや価格を取り出す | `example-prices` |
+| 注文フォームに入力し、送信の手前で止めて人が確かめる | `example-order` |
+| 検索結果の画面を、証拠の画像として保存する | `example-search` |
+
+3つとも、同梱の練習用サイト（架空の店）ですぐ試せます。
 
 ## はじめかた
 
-macOS と Linux で動きます（CI で両方テストしています）。Python 3.10 以上が必要です。
+macOS と Linux で動きます（CI で両方テストしています）。Python 3.12 以上と git を用意してください。
+
+### 1. 入れる
 
 ```bash
+git clone https://github.com/Nobukins/2bykilt.git
+cd 2bykilt
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -e .
 python -m playwright install chromium
-
-bykilt            # 画面が開く。アクションを選んで「実行」（python -m bykilt でも同じ）
-bykilt list       # アクションの一覧
-bykilt run get-title
-bykilt run search-nogtips --query "業務効率化"
 ```
 
-実行結果（スクリーンショット、抽出した内容、録画、ログ、`result.json`）は `artifacts/runs/<時刻>-<名前>/` に残ります。
+Linux で Chromium の起動に必要な部品が足りないときは、最後の行を `python -m playwright install --with-deps chromium` に替えます。
+
+### 2. 練習用サイトを動かす
+
+```bash
+python -m http.server 8765 --bind 127.0.0.1 --directory examples/site
+```
+
+このターミナルは開いたままにします。ブラウザで http://127.0.0.1:8765 を開くと、これから操作するページを見られます。
+
+### 3. 最初の1つを実行する
+
+別のターミナルを開き、2bykilt のフォルダで実行します。
+
+```bash
+source .venv/bin/activate
+bykilt run example-prices
+```
+
+`ok  example-prices` と、保存したファイルの場所が出れば成功です。`extract-02.json` に、お知らせ、商品、価格が入っています。`ERR_CONNECTION_REFUSED` と出たら、手順2の練習用サイトが動いていません。
+
+### 4. 残りの実例を試す
+
+```bash
+bykilt run example-order --company "見本株式会社" --item "コピー用紙 A4" --quantity 5
+bykilt run example-search --query "コピー用紙"
+```
+
+`example-order` は確認画面まで進み、「送信する」を押さずに終わります。`confirm-08.png` で入力内容を確かめられます。`example-search` は、検索結果の画面を `evidence-05.png` に残します。
+
+コマンドの代わりに画面でも使えます。`bykilt` とだけ打つと画面が開くので、アクションを選んで「実行」を押します。
+
+自分の仕事に合わせて書き換える方法は [examples/README.md](examples/README.md) にあります。
+
+## 基本のコマンド
+
+```bash
+bykilt            # 画面を開く（python -m bykilt でも同じ）
+bykilt list       # アクションの一覧
+bykilt run 名前   # アクションを実行（--headed を付けるとブラウザの動きが見える）
+```
+
+実行結果（スクリーンショット、抽出した内容、録画、ログ、`result.json`）は `artifacts/runs/<時刻>-<名前>/` に残ります。入力した値も `result.json` にそのまま残るので、パスワードは渡さないでください。
 
 ## 操作を記録する（codegen）
 
