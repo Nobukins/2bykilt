@@ -227,7 +227,7 @@ def _save(path: Path, table: Table) -> None:
     with temp.open("w", encoding="utf-8-sig", newline="") as fh:  # BOM は Excel 用
         writer = csv.writer(fh)
         writer.writerow([*table.header, *RESULT_COLUMNS])
-        writer.writerows([*row.cells, row.status, row.error, row.run_dir] for row in table.rows)
+        writer.writerows([*row.cells, row.status, _as_text(row.error), row.run_dir] for row in table.rows)
         fh.flush()
         os.fsync(fh.fileno())
     _when_free(lambda: os.replace(temp, path), path)
@@ -236,6 +236,11 @@ def _save(path: Path, table: Table) -> None:
     else:
         with suppress(OSError):  # フォルダの fsync ができないディスクもある
             _sync(path.parent, os.O_RDONLY)
+
+
+def _as_text(cell: str) -> str:
+    """エラー文には操作名やサイトの言葉が入る。Excel が数式として動かさないように ' を付ける。"""
+    return "'" + cell if unicodedata.normalize("NFKC", cell[:1]) in ("=", "+", "-", "@", "\t", "\r", "\n") else cell
 
 
 def _sync(path: Path, flags: int) -> None:

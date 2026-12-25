@@ -382,3 +382,16 @@ def test_waits_while_another_program_holds_the_results(tmp_path, write_batch, mo
     monkeypatch.setattr(os, "replace", replace)
     assert main(write_batch("--csv", _csv(tmp_path, "query\na\nb\n"))) == 0
     assert _statuses(tmp_path) == ["ok", "ok"]
+
+
+@pytest.mark.parametrize("error", ["=1+1: x", "+1", "-1", "@A1", "＝1", "\t=1"])
+def test_error_is_not_a_formula_in_excel(tmp_path, batch, monkeypatch, error):
+    monkeypatch.setattr(runner, "run", lambda *a, **_: {"ok": False, "error": error, "run_dir": "d"})
+    table = _csv(tmp_path, "query\n=1+1\n-5\n")
+    assert batch("--csv", table) == 1
+    rows = _read(_results(tmp_path)[0])
+    assert [r["エラー"] for r in rows] == ["'" + error.strip()] * 2
+    assert [r["query"] for r in rows] == ["=1+1", "-5"]  # 渡された値は変えない。やり直しで同じ値を使うため
+    # 読み戻して保存し直しても、' は増えない
+    assert batch("--retry-failed", _results(tmp_path)[0], "--limit", 1) == 1
+    assert _read(_results(tmp_path)[-1])[1]["エラー"] == "'" + error.strip()
