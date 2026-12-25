@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import html
 import ipaddress
-import mimetypes
 import secrets
 import threading
 import webbrowser
@@ -21,6 +20,11 @@ from bykilt.approve import effect_label, is_read_only
 from bykilt.mcp_server import MAX_WAITING, _visible, secret_names
 
 _LOCK = threading.Lock()  # 同時に1つだけ実行する
+
+# 画面の中で開いてよいファイル。ほかは、外のサイトから保存したもの（SVG や HTML など）が
+# この画面の一部として動かないように、必ずダウンロードにする
+_SHOWN = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webm": "video/webm"}
+_SHOWN |= dict.fromkeys((".json", ".log", ".txt", ".csv", ".html"), "text/plain; charset=utf-8")
 
 STYLE = """
 :root{--bg:#fafafa;--fg:#1d1d1f;--muted:#6e6e73;--card:#fff;--line:#d2d2d7;--accent:#0a66c2;--ok:#1a7f37;--ng:#c62828}
@@ -125,6 +129,15 @@ def _given(action: Action, form: dict[str, str]) -> dict[str, str]:
     return {k: v for k, v in form.items() if v != "" or k in cleared}
 
 
+def _cookie(header: str, name: str) -> str:
+    """Cookie の見出しから name の値を取り出す。"""
+    for part in header.split(";"):
+        key, _, value = part.strip().partition("=")
+        if key == name:
+            return value
+    return ""
+
+
 def _own_host(header: str, host: str) -> bool:
     """Host がこの画面の宛先か。IP か localhost か --host の名前だけを認める。
 
@@ -143,7 +156,8 @@ def _own_host(header: str, host: str) -> bool:
     return True
 
 
-def make_handler(llms: Path, artifacts: Path, headed: bool, host: str = "127.0.0.1"):
+def make_handler(llms: Path, artifacts: Path, headed: bool, host: str = "127.0.0.1", key: str | None = None):
+    """key があれば、それを知っているブラウザだけに画面を使わせる。serve() は必ず渡す。"""
     root = llms.resolve().parent
     # 確認の画面を出して返事を待っている実行。合言葉 → (操作, 人に見せた値)
     waiting: dict[str, tuple[Action, dict[str, str]]] = {}
@@ -153,25 +167,47 @@ def make_handler(llms: Path, artifacts: Path, headed: bool, host: str = "127.0.0
         def log_message(self, fmt, *args):  # 端末を静かに保つ
             pass
 
-        def _send(self, body: bytes, status: int = 200, ctype: str = "text/html; charset=utf-8") -> None:
+        def _send(self, body: bytes, status: int = 200, ctype: str = "text/html; charset=utf-8", **headers: str) -> None:
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("X-Frame-Options", "DENY")  # 別サイトに埋め込んで押させる手口を防ぐ
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")  # 別サイトに画像などを読み込ませない
+            self.send_header("Referrer-Policy", "same-origin")
+            for name, value in headers.items():
+                self.send_header(name.replace("_", "-"), value)
             self.end_headers()
             self.wfile.write(body)
 
         def _refuse(self) -> None:
             self._send(
-                _page("実行できません", "<p class=ng>この画面以外からの要求なので断りました。</p>"
-                      "<p>bykilt ui が表示したアドレスを開いて操作してください。</p>"),
+                _page("実行できません", "<p class=ng>この画面以外からの要求か、前に起動したときの画面なので断りました。</p>"
+                      "<p>bykilt ui が表示したアドレス（?key= から後ろも含む）を開いて操作してください。</p>"),
                 403,
             )
+
+        def _cookie_name(self) -> str:
+            # Cookie はポートを区別しないので、並べて起動した画面どうしで上書きしないように名前を分ける
+            return f"bykilt_{self.server.server_address[1]}"
+
+        def _knows_key(self) -> bool:
+            """同じPCのほかの利用者や、同じネットワークの人の要求ではないか。"""
+            if key is None:
+                return True
+            return secrets.compare_digest(_cookie(self.headers.get("Cookie", ""), self._cookie_name()).encode(), key.encode())
 
         def do_GET(self):
             if not _own_host(self.headers.get("Host", ""), host):
                 return self._refuse()
             url = urlparse(self.path)
+            given = parse_qs(url.query).get("key", [""])[0]
+            if key is not None and url.path == "/" and secrets.compare_digest(given.encode(), key.encode()):
+                # 鍵をアドレス欄や履歴に残さないように、Cookie に移して開き直す
+                cookie = f"{self._cookie_name()}={key}; Path=/; HttpOnly; SameSite=Lax"
+                return self._send(b"", 303, Location="/", Set_Cookie=cookie)
+            if not self._knows_key():
+                return self._refuse()
             if url.path == "/":
                 return self._send(self._index())
             if url.path.startswith("/files/"):
@@ -183,7 +219,7 @@ def make_handler(llms: Path, artifacts: Path, headed: bool, host: str = "127.0.0
             body = self.rfile.read(length)
             sent_to = self.headers.get("Host", "")
             # ブラウザは POST に必ず Origin を付けるので、ない要求も画面からではない
-            if not _own_host(sent_to, host) or self.headers.get("Origin") != f"http://{sent_to}":
+            if not _own_host(sent_to, host) or self.headers.get("Origin") != f"http://{sent_to}" or not self._knows_key():
                 return self._refuse()
             path = urlparse(self.path).path
             if path.startswith("/confirm/"):
@@ -289,17 +325,19 @@ def make_handler(llms: Path, artifacts: Path, headed: bool, host: str = "127.0.0
             base = artifacts.resolve()
             if not target.is_relative_to(base) or not target.is_file():
                 return self._send(_page("Not found", "<p>見つかりません</p>"), 404)
-            ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-            if ctype.startswith("text/") or target.suffix in (".json", ".log"):
-                ctype = "text/plain; charset=utf-8"
-            self._send(target.read_bytes(), ctype=ctype)
+            ctype = _SHOWN.get(target.suffix.lower())
+            if ctype:
+                return self._send(target.read_bytes(), ctype=ctype)
+            name = f"attachment; filename*=UTF-8''{quote(target.name, safe='')}"
+            self._send(target.read_bytes(), ctype="application/octet-stream", Content_Disposition=name)
 
     return Handler
 
 
 def serve(llms: Path, artifacts: Path, host: str = "127.0.0.1", port: int = 7788, headed: bool = False, open_browser: bool = True) -> None:
-    server = ThreadingHTTPServer((host, port), make_handler(llms, artifacts, headed, host))
-    url = f"http://{host}:{server.server_address[1]}/"
+    key = secrets.token_urlsafe(32)  # 起動するたびに変わる
+    server = ThreadingHTTPServer((host, port), make_handler(llms, artifacts, headed, host, key))
+    url = f"http://{host}:{server.server_address[1]}/?key={key}"
     print(f"2bykilt UI: {url}  (Ctrl+C で終了)")
     if open_browser:
         threading.Timer(0.5, webbrowser.open, [url]).start()

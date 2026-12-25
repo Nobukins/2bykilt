@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import argparse
 import ast
+import functools
 import hashlib
+import importlib.metadata
 import json
 import os
 import re
@@ -28,6 +30,15 @@ _INTERPRETER = re.compile(
 _INLINE = re.compile(r"-[A-Za-z]*c|-e|-Command")  # 次の引数がコードそのもの
 _TAKES_VALUE = {"-X", "-W", "-o", "-r", "-ExecutionPolicy"}
 _CODE = (".py", ".pyw", ".sh", ".bash", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".ps1", ".bat", ".cmd")
+_BATCH = (".bat", ".cmd")
+# ほかのコマンドを動かすためのコマンド。どの引数でも、動くものが変わる
+_LAUNCHER = re.compile(
+    r"(env|sudo|doas|nohup|nice|timeout|time|xargs|exec|start|wsl|uv|uvx|pipx|npx|npm|pnpm|yarn|bun|bunx|deno|tsx|ts-node"
+    r"|java|php|lua|rscript|osascript|cscript|wscript|mshta|rundll32|regsvr32|msiexec|make|docker|ssh|git)(\.exe)?",
+    re.I,
+)
+_GLUED = re.compile(r"-[A-Za-z]*?[mc].+")  # python -mpkg のように、続けて書いたもの
+_PYTEST_LOADS = {"--rootdir", "--confcutdir", "--override-ini", "--config-file", "--import-mode", "--pyargs", "--pdbcls"}
 _IMPORTABLE = {".py", ".pyw", ".pyc", ".pyd", ".so"}
 
 
@@ -89,8 +100,11 @@ def called_files(action: Action) -> list[Path]:
     extra = {key: str(raw.get(key, "")) for key in ("template", "script", "script_path")}
     argv = [fill(tok, {}, extra) for tok in tokens]
     code_at = {i for i, tok in enumerate(argv) if tok.lower().endswith(_CODE)}
-    fixed, target, module, inline = _entry(argv)
-    if any(_has_param(tokens[i]) for i in code_at | set(range(fixed))):
+    try:
+        fixed, target, module, inline = _entry(argv)
+    except ValueError as e:
+        raise ActionError(f"{action.name}: {e}") from e
+    if any(_has_param(tokens[i]) for i in code_at | set(range(fixed)) | _loads_code(argv, tokens)):
         raise ActionError(
             f"{action.name}: 動かすプログラムやコードを ${{params...}} で変えられるため、承認できません。"
             "パラメータはスクリプト名より後ろの引数だけに使ってください"
@@ -142,18 +156,65 @@ def _outside(token: str) -> bool:
     return ".." in PureWindowsPath(token).parts
 
 
+def _loads_code(argv: list[str], tokens: list[str]) -> set[int]:
+    """スクリプト名より後ろでも、動くコードを変えられてしまう引数の位置。"""
+    everything = set(range(len(argv)))
+    names = [_basename(tok) for tok in argv]
+    # Windows のコマンドプロンプトは、値の中の & などを命令として読む
+    if re.fullmatch(r"cmd(\.exe)?", names[0], re.I) or any(tok.lower().endswith(_BATCH) for tok in argv):
+        return everything
+    start = next((i for i, name in enumerate(names) if _INTERPRETER.fullmatch(name)), None)
+    if start is None:
+        if not _LAUNCHER.fullmatch(names[0]):
+            return set()
+        script = next((i for i, tok in enumerate(argv) if tok.lower().endswith(_CODE)), len(argv))
+        return set(range(script))
+    if re.fullmatch(r"(node|ruby|perl|pwsh|powershell)(\.exe)?", names[start], re.I):
+        inline = next((i for i in range(start + 1, len(argv)) if _INLINE.fullmatch(argv[i])), None)
+        script = next((i for i in range(start + 1, len(argv)) if argv[i].lower().endswith(_CODE)), len(argv))
+        # コードの後ろの引数も、続きのコードや指定として読まれる
+        return everything if inline is not None and inline < script else set()
+    pytest = _pytest_at(argv)
+    if pytest is None:
+        return set()
+    # pytest は、名前のない引数をテストのファイルとして読み込む。--名前 の値だけを認める
+    loads = set()
+    for i in range(pytest + 1, len(argv)):
+        if not _has_param(tokens[i]):
+            continue
+        before = argv[i - 1]
+        name = tokens[i].split("=", 1)[0]
+        glued = "=" in tokens[i] and name.startswith("--") and not _has_param(name)
+        option = name if glued else before
+        if not (glued or (before.startswith("--") and "=" not in before) or before in ("-k", "-m")) or option in _PYTEST_LOADS:
+            loads.add(i)
+    return loads
+
+
+def _pytest_at(argv: list[str]) -> int | None:
+    """pytest そのものの位置（python -m pytest なら pytest の位置）。"""
+    for i, tok in enumerate(argv):
+        if _PYTEST.fullmatch(_basename(tok)) and (i == 0 or argv[i - 1] == "-m" or not _INTERPRETER.fullmatch(_basename(argv[0]))):
+            return i
+        if i and tok.lower().endswith(_CODE):
+            return None
+    return None
+
+
 def _entry(argv: list[str]) -> tuple[int, int | None, str | None, str | None]:
     """(先頭から何個の引数で動くコードが決まるか, 呼び出すファイルの位置, python -m のモジュール名, python -c のコード)"""
     start = next((i for i, tok in enumerate(argv) if _INTERPRETER.fullmatch(_basename(tok))), None)
     if start is None:
         return 1, None, None, None
     pytest = bool(_PYTEST.fullmatch(_basename(argv[start])))
+    python = not pytest and _basename(argv[start]).lower().startswith("py")
     module = None
     i = start + 1
     while i < len(argv):
         tok = argv[i]
+        if python and not pytest and tok != "-m" and not _INLINE.fullmatch(tok) and _GLUED.fullmatch(tok) and tok[1] not in "WX":
+            raise ValueError(f"python の -m と -c は、ほかの文字と続けずに、空白で区切って書いてください: {tok}")
         if not pytest and _INLINE.fullmatch(tok):
-            python = _basename(argv[start]).lower().startswith("py")
             return i + 2, None, module, argv[i + 1] if python and i + 1 < len(argv) else None
         if not pytest and tok == "-m" and i + 1 < len(argv):
             module = argv[i + 1]
@@ -176,7 +237,7 @@ def _importable(folder: Path) -> set[Path]:
     }
 
 
-def _modules(names: set[str], folders: list[Path]) -> set[Path]:
+def _modules(names: set[str] | frozenset[str], folders: list[Path]) -> set[Path]:
     """folders の中で、names を import したときに読まれるファイル。"""
     found: set[Path] = set()
     for folder in folders:
@@ -185,18 +246,24 @@ def _modules(names: set[str], folders: list[Path]) -> set[Path]:
             if name not in names:
                 continue
             if entry.is_dir():
-                if name not in sys.stdlib_module_names or (entry / "__init__.py").exists():
+                if name not in _known_names() or (entry / "__init__.py").exists():
                     found |= _importable(entry)
             elif entry.suffix in _IMPORTABLE:
                 found.add(entry)
     return found
 
 
+@functools.lru_cache(maxsize=None)
+def _known_names() -> frozenset[str]:
+    """標準ライブラリと、インストール済みの部品の、import するときの名前。"""
+    return frozenset(sys.stdlib_module_names) | frozenset(importlib.metadata.packages_distributions())
+
+
 def _with_imports(files: set[Path], folders: list[Path]) -> set[Path]:
     """Python のコードが import する、同じフォルダのファイルもたどって足す。"""
-    # 標準ライブラリと同じ名前のファイルを隣に置くと、そちらが読まれることがある
+    # 標準ライブラリやインストール済みの部品と同じ名前のファイルを隣に置くと、そちらが読まれることがある
     done: set[Path] = set()
-    todo = files | _modules(set(sys.stdlib_module_names), folders)
+    todo = files | _modules(_known_names(), folders)
     while todo:
         done |= todo
         names = set().union(*(_imports(f.read_bytes()) for f in todo if f.suffix in (".py", ".pyw")))

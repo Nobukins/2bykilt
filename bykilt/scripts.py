@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -37,15 +38,20 @@ def run_script(
         cwd = checkout(str(raw["git"]), str(raw.get("version", "main")))
         extra["script_path"] = str(raw.get("script_path", ""))
     # 先に分割してから埋め込むので、空白を含む値も1つの引数のまま渡る
-    argv = [fill(tok, params, extra) for tok in _split(command)]
+    tokens = _split(command)
+    argv = [fill(tok, params, extra) for tok in tokens]
+    _check_pytest_values(action, tokens, argv)
+    # 隣の __pycache__ は、元のファイルと中身が違っていても読まれるので使わない。承認したコードをいつも読み直す
+    compiled = str(CACHE / "pycache")
     if argv and argv[0] in ("python", "python3"):
-        argv[0] = sys.executable
+        argv[:1] = [sys.executable, "-X", f"pycache_prefix={compiled}"]
     env = dict(os.environ)
     env.update(
         RECORDING_PATH=save_to,
         BYKILT_RUN_DIR=save_to,
         BYKILT_HEADLESS="1" if headless else "0",
         BYKILT_BROWSER_TYPE="chromium",
+        PYTHONPYCACHEPREFIX=compiled,
     )
     # Windows の Python は既定で UTF-8 を使わないので、日本語の出力やファイルが OS によって変わらないようにする
     env.setdefault("PYTHONUTF8", "1")
@@ -63,6 +69,15 @@ def run_script(
         tail = log.read_text(encoding="utf-8", errors="replace")[-2000:]
         raise ActionError(f"{action.name}: 終了コード {proc.returncode}\n{tail}")
     return [str(log)]
+
+
+def _check_pytest_values(action: Action, tokens: list[str], argv: list[str]) -> None:
+    """pytest は @ で始まる値をファイルに書かれた引数として、- で始まる値を指定として読むので、渡さない。"""
+    if not any(re.fullmatch(r"(.*[/\\])?(pytest|py\.test)(\.exe)?", tok, re.I) for tok in tokens):
+        return
+    for token, value in zip(tokens, argv):
+        if token.startswith("${params.") and value.startswith(("@", "-")):
+            raise ActionError(f"{action.name}: @ や - で始まる値は、pytest に渡せません: {value}")
 
 
 def _refuse_if_limited(action: Action) -> None:
