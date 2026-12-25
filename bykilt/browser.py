@@ -13,7 +13,7 @@ import socket
 import threading
 import time
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -37,11 +37,15 @@ def launch_options(headless: bool, slowmo: int = 0) -> dict[str, Any]:
 def run_flow(action: Action, params: dict[str, str], run_dir: Path, headless: bool, record_video: bool) -> list[str]:
     from playwright.sync_api import sync_playwright
 
+    from bykilt.session import for_action
+
     steps = fill(action.flow, params)
     if not steps:
         raise ActionError(f"{action.name}: flow が空です")
     timeouts = [_timeout_ms(action.name, i, step) for i, step in enumerate(steps, 1)]
     rules = domain_rules(action)
+    login = for_action(action, [str(s.get("url")) for s in steps if s.get("action") == "command"])
+    clean = login.clean if login else str
     for i, step in enumerate(steps, 1):  # 画面に触る前に分かる間違いは、先に知らせる
         problem = None
         if step.get("action") == "command":
@@ -55,18 +59,20 @@ def run_flow(action: Action, params: dict[str, str], run_dir: Path, headless: bo
     slowmo = int(action.raw.get("slowmo") or 0)
     with sync_playwright() as p, site_gate(rules) as gate:
         browser = p.chromium.launch(**launch_options(headless, slowmo), **(gate.launch_options() if gate else {}))
-        context, page, skipped = _open_page(browser, run_dir, record_video)
+        context, page, skipped = _open_page(browser, run_dir, record_video, login.state if login else None)
         if skipped:
             outputs.append(skipped)
         try:
             for i, step in enumerate(steps, 1):
                 page.set_default_timeout(timeouts[i - 1])
                 try:
-                    out = _step(page, step, i, run_dir, timeouts[i - 1])
+                    out = _step(page, step, i, run_dir, timeouts[i - 1], clean)
                     if gate and page.url.startswith("chrome-error:"):
                         raise ActionError("移動先のページを開けませんでした")
                 except Exception as e:
-                    message = _failure(page, action.name, step, i, run_dir, e)
+                    message = _failure(page, action.name, step, i, run_dir, e, clean)
+                    if login:
+                        message += f"\nログイン「{login.name}」がサイト側で切れたのかもしれません。bykilt login {login.name} でやり直せます"
                     if gate and gate.blocked:
                         message += f"\n許していないので止めた宛先: {', '.join(gate.blocked)}"
                     raise ActionError(message) from e
@@ -103,13 +109,13 @@ def _timeout_ms(name: str, index: int, step: dict[str, Any]) -> float:
     return seconds * 1000
 
 
-def _open_page(browser: Any, run_dir: Path, record_video: bool) -> tuple[Any, Any, str | None]:
+def _open_page(browser: Any, run_dir: Path, record_video: bool, state: Any = None) -> tuple[Any, Any, str | None]:
     """ページを開く。ffmpeg がなければ録画をやめ、その旨を書いたファイルのパスも返す。"""
     from playwright.sync_api import Error
 
     skipped = None
     if record_video:
-        context = browser.new_context(record_video_dir=str(run_dir))
+        context = browser.new_context(record_video_dir=str(run_dir), storage_state=state)
         try:
             return context, context.new_page(), None
         except Error as e:
@@ -121,7 +127,7 @@ def _open_page(browser: Any, run_dir: Path, record_video: bool) -> tuple[Any, An
             "ffmpeg がないため、録画なしで実行しました。\n"
             "録画するには python -m playwright install ffmpeg を実行してください。\n",
         )
-    context = browser.new_context()
+    context = browser.new_context(storage_state=state)
     return context, context.new_page(), skipped
 
 
@@ -131,20 +137,22 @@ def _skipped(run_dir: Path, reason: str) -> str:
     return str(note)
 
 
-def _failure(page: Any, name: str, step: dict[str, Any], index: int, run_dir: Path, error: Exception) -> str:
+def _failure(
+    page: Any, name: str, step: dict[str, Any], index: int, run_dir: Path, error: Exception, clean: Callable[[str], str]
+) -> str:
     """止まったときの画面を保存し、どの手順がなぜ止まったかを文にする。"""
     lines = [f"{name}: 手順 {index}（{step.get('action')}）で止まりました"]
     for key, label in (("selector", "セレクタ"), ("selectors", "セレクタ"), ("wait_for", "待った要素"), ("url", "URL"), ("path", "ファイル")):
         if step.get(key):
-            lines.append(f"{label}: {step[key]}")
+            lines.append(clean(f"{label}: {step[key]}"))
     # Playwright のログには入力した値が出るので伏せる
-    reason = re.sub(r'fill\(".*"\)', 'fill("***")', str(error)).strip()
+    reason = re.sub(r'fill\(".*"\)', 'fill("***")', clean(str(error))).strip()
     lines.append(f"原因: {type(error).__name__}: {reason[:1000]}")
-    lines += _save_screen(page, run_dir / f"failure-{index:02d}")
+    lines += _save_screen(page, run_dir / f"failure-{index:02d}", clean)
     return "\n".join(lines)
 
 
-def _save_screen(page: Any, base: Path) -> list[str]:
+def _save_screen(page: Any, base: Path, clean: Callable[[str], str]) -> list[str]:
     from playwright.sync_api import Error, TimeoutError
 
     png, source = base.with_suffix(".png"), base.with_suffix(".html")
@@ -157,14 +165,16 @@ def _save_screen(page: Any, base: Path) -> list[str]:
         if isinstance(e, TimeoutError):  # 応答しないページでは content() が戻ってこない
             return lines
     try:
-        source.write_text(page.content(), encoding="utf-8")
+        source.write_text(clean(page.content()), encoding="utf-8")
         lines.append(f"HTML: {source}")
     except (Error, OSError) as e:
         lines.append(f"HTML は保存できませんでした: {str(e).splitlines()[0]}")
     return lines
 
 
-def _step(page: Any, step: dict[str, Any], index: int, run_dir: Path, timeout_ms: float) -> str | None:
+def _step(
+    page: Any, step: dict[str, Any], index: int, run_dir: Path, timeout_ms: float, clean: Callable[[str], str]
+) -> str | None:
     kind = step.get("action")
     selector = step.get("selector")
     if kind == "command":
@@ -201,13 +211,13 @@ def _step(page: Any, step: dict[str, Any], index: int, run_dir: Path, timeout_ms
         page.screenshot(path=str(path), full_page=bool(step.get("full_page", False)))
         return str(path)
     elif kind in ("extract_content", "extract_text"):
-        return _extract(page, step, index, run_dir)
+        return _extract(page, step, index, run_dir, clean)
     else:
         raise ActionError(f"知らない flow の action です: {kind!r}")
     return None
 
 
-def _extract(page: Any, step: dict[str, Any], index: int, run_dir: Path) -> str:
+def _extract(page: Any, step: dict[str, Any], index: int, run_dir: Path, clean: Callable[[str], str]) -> str:
     specs = step.get("selectors") or [step.get("selector")]
     results = []
     for spec in specs:
@@ -220,11 +230,11 @@ def _extract(page: Any, step: dict[str, Any], index: int, run_dir: Path) -> str:
             if "text" in fields:
                 item["text"] = el.inner_text().strip()
             if "html" in fields:
-                item["html"] = el.inner_html()
+                item["html"] = clean(el.inner_html())
             items.append(item)
         results.append({"selector": spec["selector"], "label": spec.get("label"), "items": items})
     path = run_dir / f"extract-{index:02d}.json"
-    path.write_text(json.dumps({"url": page.url, "results": results}, ensure_ascii=False, indent=2), encoding="utf-8")
+    path.write_text(json.dumps({"url": clean(page.url), "results": results}, ensure_ascii=False, indent=2), encoding="utf-8")
     return str(path)
 
 
