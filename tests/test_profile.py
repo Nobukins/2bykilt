@@ -224,6 +224,11 @@ class _Person(threading.Thread):
 
         with sync_playwright() as p:
             self.exe = self.exe or p.chromium.executable_path
+            if sys.platform == "linux":  # Playwright の Chromium は、Ubuntu 24.04 では保護（sandbox）つきで起動できない
+                start = Path(self.folder) / "chromium.sh"
+                start.write_text(f'#!/bin/sh\nexec "{self.exe}" --no-sandbox "$@"\n', encoding="utf-8")
+                start.chmod(0o755)
+                self.exe = str(start)
             args = [f"--load-extension={EXTENSION}", f"--disable-extensions-except={EXTENSION}"]
             context = p.chromium.launch_persistent_context(
                 self.folder, executable_path=self.exe, headless=False, args=args, ignore_default_args=["--disable-extensions"]
@@ -295,6 +300,7 @@ def person(monkeypatch):
         where = urlencode({"executablePath": me.exe, "userDataDir": folder}, quote_via=quote)
         monkeypatch.setattr(profile, "_endpoint", lambda name: f"extension://chromium/{name.split('/')[1]}?{where}")
         monkeypatch.setattr(profile, "_data_folder", lambda browser: Path(folder))
+        monkeypatch.setattr(profile, "ASK_SECONDS", 30)
         monkeypatch.setattr("builtins.input", lambda *a: "y" if a else time.sleep(2) or "")
         yield me
         me.do(None)
