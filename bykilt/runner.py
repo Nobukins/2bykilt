@@ -12,6 +12,21 @@ from typing import Any
 from bykilt.actions import BROWSER, Action, ActionError
 
 
+def _new_run_dir(runs: Path, name: str) -> Path:
+    """実行ごとに新しいフォルダを作る。同じ秒に重なったら -2, -3 … を付ける。"""
+    safe = re.sub(r"[^\w.-]", "_", name)
+    base = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{safe}"
+    runs.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while True:
+        run_dir = runs / (base if n == 1 else f"{base}-{n}")
+        try:
+            run_dir.mkdir()
+            return run_dir
+        except FileExistsError:
+            n += 1
+
+
 def run(
     action: Action,
     params: dict[str, str],
@@ -21,9 +36,7 @@ def run(
     headless: bool = True,
     record_video: bool = True,
 ) -> dict[str, Any]:
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    run_dir = artifacts / "runs" / f"{stamp}-{re.sub(r'[^\w.-]', '_', action.name)}"
-    run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = _new_run_dir(artifacts / "runs", action.name)
     started = time.monotonic()
     result: dict[str, Any] = {"action": action.name, "type": action.type, "run_dir": str(run_dir)}
     try:
