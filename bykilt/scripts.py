@@ -12,6 +12,8 @@ from pathlib import Path
 from bykilt.actions import GIT_SCRIPT, Action, ActionError, fill
 
 CACHE = Path(os.environ.get("BYKILT_CACHE", Path.home() / ".cache" / "bykilt"))
+# UTF-8 で出力しないコマンド（Windows の標準コマンドなど）の文字コード
+LEGACY_ENCODING = "oem" if os.name == "nt" else "utf-8"
 
 
 def run_script(action: Action, params: dict[str, str], run_dir: Path, headless: bool, root: Path) -> list[str]:
@@ -25,7 +27,7 @@ def run_script(action: Action, params: dict[str, str], run_dir: Path, headless: 
         cwd = checkout(str(raw["git"]), str(raw.get("version", "main")))
         extra["script_path"] = str(raw.get("script_path", ""))
     # 先に分割してから埋め込むので、空白を含む値も1つの引数のまま渡る
-    argv = [fill(tok, params, extra) for tok in shlex.split(command)]
+    argv = [fill(tok, params, extra) for tok in _split(command)]
     if argv and argv[0] in ("python", "python3"):
         argv[0] = sys.executable
     env = dict(os.environ)
@@ -35,15 +37,48 @@ def run_script(action: Action, params: dict[str, str], run_dir: Path, headless: 
         BYKILT_HEADLESS="1" if headless else "0",
         BYKILT_BROWSER_TYPE="chromium",
     )
+    # Windows の Python は既定で UTF-8 を使わないので、日本語の出力やファイルが OS によって変わらないようにする
+    env.setdefault("PYTHONUTF8", "1")
     log = run_dir / "output.log"
-    with log.open("w", encoding="utf-8") as fh:
-        proc = subprocess.run(
-            argv, cwd=cwd, env=env, stdout=fh, stderr=subprocess.STDOUT, timeout=raw.get("timeout") or None
-        )
+    try:
+        with log.open("wb") as fh:
+            proc = subprocess.run(
+                argv, cwd=cwd, env=env, stdout=fh, stderr=subprocess.STDOUT, timeout=raw.get("timeout") or None
+            )
+    finally:
+        _to_utf8(log)
     if proc.returncode != 0:
         tail = log.read_text(encoding="utf-8", errors="replace")[-2000:]
         raise ActionError(f"{action.name}: 終了コード {proc.returncode}\n{tail}")
     return [str(log)]
+
+
+def _split(command: str, windows: bool = os.name == "nt") -> list[str]:
+    """コマンドを引数に分ける。Windows では \\ をパスの区切りとしてそのまま残す。"""
+    if not windows:
+        return shlex.split(command)
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=False)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    lexer.escape = ""
+    return list(lexer)
+
+
+def _to_utf8(log: Path) -> None:
+    """UTF-8 でない行だけを LEGACY_ENCODING として読み直し、ログ全体を UTF-8 にそろえる。"""
+    data = log.read_bytes()
+    try:
+        data.decode("utf-8")
+        return
+    except UnicodeDecodeError:
+        pass
+    lines = []
+    for line in data.split(b"\n"):
+        try:
+            lines.append(line.decode("utf-8"))
+        except UnicodeDecodeError:
+            lines.append(line.decode(LEGACY_ENCODING, errors="replace"))
+    log.write_bytes("\n".join(lines).encode("utf-8"))
 
 
 def checkout(url: str, version: str) -> Path:
