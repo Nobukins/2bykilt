@@ -16,7 +16,7 @@
 | `user`、`host` | 実行した人（OS のユーザー名）と PC 名 |
 | `started_at`、`finished_at` | 開始と終了の時刻（時差つき） |
 | `version` | 2bykilt の版 |
-| `fingerprint` | 手順の指紋（SHA-256）。`python -m bykilt.approve` が出す指紋と同じ計算です |
+| `fingerprint` | 手順の指紋（SHA-256）。`bykilt approve` が出す指紋と同じ計算です |
 | `fingerprint_note` | 呼び出すコードを確かめられず、`llms.txt` の定義だけの指紋にしたときの理由。コミットを固定していない `git-script` などで付きます |
 | `files` | 出力ファイルごとの指紋（SHA-256） |
 | `audit_error` | `audit.jsonl` に書けなかったときの理由。操作の成否は変わりません |
@@ -26,8 +26,8 @@
 ## 確かめる
 
 ```bash
-python -m bykilt.evidence verify
-python -m bykilt.evidence verify --llms /path/to/llms.txt --head 控えておいた指紋
+bykilt evidence verify
+bykilt evidence verify --llms /path/to/llms.txt --head 控えておいた指紋
 ```
 
 台帳の行の書き換え、途中の行の削除と入れ替え、`result.json` と出力ファイルの書き換えを見つけます。終了コードは、問題なしが 0、問題ありが 1、台帳を読めないときが 2 です。

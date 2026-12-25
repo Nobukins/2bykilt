@@ -1,4 +1,4 @@
-"""誰が、いつ、どの手順を、どんな結果で実行したかを残し、後から確かめる（python -m bykilt.evidence verify）。
+"""誰が、いつ、どの手順を、どんな結果で実行したかを残し、後から確かめる（bykilt evidence verify）。
 
 実行のたびに、llms.txt と同じフォルダの audit.jsonl へ1行を足す。各行は前の行の指紋を含むので、
 途中の行を書き換えたり消したりすると、つながりが合わなくなる。
@@ -281,13 +281,14 @@ def _changed_files(run_dir: Path, expected: Any) -> tuple[bool, list[Path]]:
     return len(present) < len(files), changed
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m bykilt.evidence", description="実行の証跡を確かめる")
-    sub = ap.add_subparsers(dest="cmd", required=True)
+def add_arguments(ap: argparse.ArgumentParser) -> None:
+    sub = ap.add_subparsers(dest="evidence_cmd", required=True)
     check = sub.add_parser("verify", help=f"{LOG} と結果のファイルが、書き換えられていないか調べる")
-    check.add_argument("--llms", default=os.environ.get("BYKILT_LLMS", "llms.txt"), help="アクション定義のファイル（既定: ./llms.txt）")
+    check.add_argument("--llms", default=argparse.SUPPRESS, help="アクション定義のファイル（既定: ./llms.txt）")
     check.add_argument("--head", metavar="指紋", help="前に控えた最新の指紋。記録の中に残っているかも調べる")
-    args = ap.parse_args(argv)
+
+
+def execute(args: argparse.Namespace) -> int:
     log = Path(args.llms).resolve().parent / LOG
     try:
         report = verify(log)
@@ -304,6 +305,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"    結果のファイルが残っていない実行が {report.missing}件あります（中身は確かめていません）")
     print(f"    最新の指紋: {report.head}")
     return 1 if report.problems else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m bykilt.evidence", description="実行の証跡を確かめる")
+    ap.add_argument("--llms", default=os.environ.get("BYKILT_LLMS", "llms.txt"), help="アクション定義のファイル（既定: ./llms.txt）")
+    add_arguments(ap)
+    return execute(ap.parse_args(argv))
 
 
 if __name__ == "__main__":

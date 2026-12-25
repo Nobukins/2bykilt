@@ -1,7 +1,7 @@
 """llms.txt を実行せずに点検する。
 
-python -m bykilt.check [ファイル]         書き間違いを調べる
-python -m bykilt.check [ファイル] --live  最初のページも開き、セレクタの有無を調べる
+bykilt check [ファイル]         書き間違いを調べる
+bykilt check [ファイル] --live  最初のページも開き、セレクタの有無を調べる
 """
 
 from __future__ import annotations
@@ -18,8 +18,9 @@ from typing import Any
 
 import yaml
 
+from bykilt import session
 from bykilt.actions import _PLACEHOLDER, BROWSER, GIT_SCRIPT, Action, ActionError, _yaml_source, fill, parse
-from bykilt.browser import domain_rules, launch_options, parse_domains, site_gate, url_problem
+from bykilt.browser import ALLOW_ENV, domain_rules, launch_options, parse_domains, site_gate, url_problem
 
 EXTRACT = ("extract_content", "extract_text")
 NEEDS_SELECTOR = ("click", "fill_form", "wait_for", "select", "upload", "download", "extract_table")
@@ -102,6 +103,8 @@ def _check_flow(action: Action) -> Iterator[Finding]:
             rules = [parse_domains(action.raw["allow_domains"], "allow_domains")]
         except ActionError as e:
             yield Finding(action.name, str(e))
+    if "login" in action.raw:
+        yield from _check_login(action)
     flow = action.flow
     if not isinstance(flow, list) or not flow:
         yield Finding(action.name, "flow に手順のリストがありません")
@@ -130,6 +133,32 @@ def _check_flow(action: Action) -> Iterator[Finding]:
         messages += _placeholder_errors(action, step, extras=None)
         for message in messages:
             yield Finding(action.name, message, i, kind)
+
+
+def _check_login(action: Action) -> Iterator[Finding]:
+    """login: の名前。ログインは PC ごとに保存するので、ないことは問題ではなく知らせにする。"""
+    try:
+        name = session.check_name(action.raw["login"])
+    except ActionError as e:
+        yield Finding(action.name, str(e))
+        return
+    try:
+        login = session.find(name)
+    except ActionError as e:
+        yield Finding(action.name, str(e), problem=False)
+        return
+    if login:
+        if not login.usable:
+            message = f"ログイン「{name}」の期限が切れています。実行の前に bykilt login {name} が要ります"
+            yield Finding(action.name, message, problem=False)
+        return
+    names = [item.name for item in session.saved() if isinstance(item, session.Login)]
+    yield Finding(
+        action.name,
+        f"ログイン「{name}」は、このPCに保存されていません（保存済み: {', '.join(names) or 'なし'}）。"
+        f"名前が正しければ、実行の前に bykilt login {name} --url ログイン画面のURL が要ります",
+        problem=False,
+    )
 
 
 def _step_errors(kind: str, step: dict[str, Any]) -> list[str]:
@@ -183,7 +212,12 @@ def _extract_specs(step: dict[str, Any]) -> list[Any]:
 def _check_script(action: Action) -> Iterator[Finding]:
     raw = action.raw
     if "allow_domains" in raw:
-        yield Finding(action.name, f"allow_domains は {action.type} には効きません（{BROWSER} だけ）")
+        yield Finding(action.name, f"allow_domains があると、{action.type} の操作は実行を断ります（使えるのは {BROWSER} だけ）")
+    elif ALLOW_ENV in os.environ:
+        message = f"環境変数 {ALLOW_ENV} があるので、このPCでは {action.type} の操作の実行を断ります"
+        yield Finding(action.name, message, problem=False)
+    if "login" in raw:
+        yield Finding(action.name, f"login があると、{action.type} の操作は実行を断ります（使えるのは {BROWSER} だけ）")
     # 値が空のまま埋め込まれると、引数が抜けた形で動いてしまう
     extras = {"template": raw.get("template"), "script": raw.get("script")}
     if action.type == GIT_SCRIPT:
@@ -359,19 +393,21 @@ def _seconds(text: str) -> float:
     return value
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m bykilt.check", description="llms.txt を実行せずに点検する")
-    ap.add_argument("file", nargs="?", default=os.environ.get("BYKILT_LLMS", "llms.txt"), help="点検するファイル（既定: ./llms.txt）")
+def add_arguments(ap: argparse.ArgumentParser) -> None:
+    ap.add_argument("file", nargs="?", help="点検するファイル（既定: ./llms.txt）")
     ap.add_argument("--live", action="store_true", help="最初のページを開き、セレクタの有無も調べる（クリックや入力はしない）")
     ap.add_argument("--wait", type=_seconds, default=10, metavar="秒", help="--live で要素が現れるのを待つ秒数（既定: 10）")
-    args = ap.parse_args(argv)
+
+
+def execute(args: argparse.Namespace) -> int:
+    file = args.file or args.llms
     try:
-        text = Path(args.file).read_text(encoding="utf-8")
+        text = Path(file).read_text(encoding="utf-8")
     except UnicodeDecodeError:
         print("NG  (全体): UTF-8 で保存されていません")
         return 1
     except OSError as e:
-        print(f"error: {args.file} を読めません: {e.strerror}", file=sys.stderr)
+        print(f"error: {file} を読めません: {e.strerror}", file=sys.stderr)
         return 2
 
     actions, findings = check_text(text)
@@ -395,5 +431,15 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m bykilt.check", description="llms.txt を実行せずに点検する")
+    ap.add_argument("--llms", default=os.environ.get("BYKILT_LLMS", "llms.txt"), help="アクション定義のファイル（既定: ./llms.txt）")
+    add_arguments(ap)
+    return execute(ap.parse_args(argv))
+
+
 if __name__ == "__main__":
+    from bykilt.cli import _prepare_output
+
+    _prepare_output()
     sys.exit(main())

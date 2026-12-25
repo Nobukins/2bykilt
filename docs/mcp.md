@@ -18,7 +18,7 @@ python -m playwright install chromium
 Claude Code:
 
 ```bash
-claude mcp add 2bykilt -- /path/to/python -m bykilt.mcp_server --llms /path/to/llms.txt
+claude mcp add 2bykilt -- /path/to/python -m bykilt mcp --llms /path/to/llms.txt
 ```
 
 Claude Desktop など、JSON の設定ファイルを使うアプリ:
@@ -28,11 +28,13 @@ Claude Desktop など、JSON の設定ファイルを使うアプリ:
   "mcpServers": {
     "2bykilt": {
       "command": "/path/to/python",
-      "args": ["-m", "bykilt.mcp_server", "--llms", "/path/to/llms.txt"]
+      "args": ["-m", "bykilt", "mcp", "--llms", "/path/to/llms.txt"]
     }
   }
 }
 ```
+
+前の書き方（`-m bykilt.mcp_server`）のままでも動きます。
 
 つながると、操作が引数の説明つきで一覧に出ます。`llms.txt` は毎回読み直すので、操作の中身を直せば次の実行から反映されます。増やした操作が一覧に出ないときは、AI アプリをつなぎ直してください。
 

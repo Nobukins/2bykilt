@@ -1,4 +1,4 @@
-"""llms.txt のアクションを MCP の道具として公開する（python -m bykilt.mcp_server）。
+"""llms.txt のアクションを MCP の道具として公開する（bykilt mcp）。
 
 読むだけ（effect: read）の操作はそのまま動かし、それ以外は人がその場で承認したときだけ動かす。
 
@@ -285,22 +285,15 @@ def serve(server: Server) -> None:
     anyio.run(main)
 
 
-def _parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(
-        prog="python -m bykilt.mcp_server", description="llms.txt のアクションを AI から呼べるようにする MCP サーバー（stdio）"
-    )
-    ap.add_argument("--llms", default=os.environ.get("BYKILT_LLMS", "llms.txt"), help="アクション定義のファイル（既定: ./llms.txt）")
-    ap.add_argument("--artifacts", default=os.environ.get("BYKILT_ARTIFACTS"), help="実行結果の保存先（既定: llms.txt と同じ場所の artifacts）")
+def add_arguments(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--allow-scripts", action="store_true", help="script / git-script も公開する（手元でコマンドが動きます）")
     ap.add_argument("--only", nargs="+", action="extend", metavar="操作名", help="名指しした操作だけを公開する")
     ap.add_argument("--return-text", action="store_true", help="抽出した本文も AI に返す（画面の内容が AI に渡ります）")
     ap.add_argument("--headed", action="store_true", help="ブラウザを画面に出す")
     ap.add_argument("--no-video", action="store_true", help="録画しない")
-    return ap
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+def execute(args: argparse.Namespace) -> int:
     llms = Path(args.llms)
     # 標準出力は MCP の通信に使うので、案内は標準エラーに出す
     try:
@@ -332,6 +325,16 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     serve(server)
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        prog="python -m bykilt.mcp_server", description="llms.txt のアクションを AI から呼べるようにする MCP サーバー（stdio）"
+    )
+    ap.add_argument("--llms", default=os.environ.get("BYKILT_LLMS", "llms.txt"), help="アクション定義のファイル（既定: ./llms.txt）")
+    ap.add_argument("--artifacts", default=os.environ.get("BYKILT_ARTIFACTS"), help="実行結果の保存先（既定: llms.txt と同じ場所の artifacts）")
+    add_arguments(ap)
+    return execute(ap.parse_args(argv))
 
 
 if __name__ == "__main__":

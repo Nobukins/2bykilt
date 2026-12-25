@@ -16,7 +16,7 @@
 2. 集計する月と、1時間あたりの人件費（円）を渡します。
 
    ```bash
-   python -m bykilt.report --month 2027-04 --hourly-cost 3000
+   bykilt report --month 2027-04 --hourly-cost 3000
    ```
 
 画面に表示し、同じ内容を `artifacts/report/2027-04.md`、表だけを `2027-04.csv`（Excel で開けます）に保存します。同じ月をもう一度集計すると上書きします。

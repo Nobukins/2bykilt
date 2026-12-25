@@ -1,9 +1,12 @@
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
+from bykilt import session
+from bykilt.actions import load
 from bykilt.check import check_text, main
 
 HEAD = "actions:\n  - name: a\n    type: browser-control\n    params:\n      - name: q\n    flow:\n"
@@ -23,6 +26,11 @@ def _write(tmp_path: Path, text: str) -> str:
 def test_repo_llms_txt_passes(capsys):
     assert main([str(Path(__file__).resolve().parents[1] / "llms.txt")]) == 0
     assert "問題は見つかりませんでした" in capsys.readouterr().out
+
+
+def test_repo_actions_say_whether_they_write():
+    actions = load(Path(__file__).resolve().parents[1] / "llms.txt")
+    assert {a.name: a.raw.get("effect") for a in actions if a.raw.get("effect") not in ("read", "write")} == {}
 
 
 @pytest.mark.parametrize(
@@ -102,9 +110,39 @@ def test_allow_domains():
         assert message.startswith("NG  a: allow_domains")
 
 
-def test_allow_domains_does_not_work_for_scripts():
+def test_allow_domains_refuses_scripts():
     (message,) = _messages("actions:\n  - {name: s, type: script, command: echo, allow_domains: [example.com]}\n")
-    assert "script には効きません" in message
+    assert "allow_domains" in message and "実行を断ります" in message
+
+
+def test_global_limit_is_noted_for_scripts(monkeypatch):
+    text = "actions:\n  - {name: s, type: script, command: echo}\n"
+    assert _messages(text) == []
+    monkeypatch.setenv("BYKILT_ALLOW_DOMAINS", "example.com")
+    (message,) = _messages(text)
+    assert message.startswith("--") and "BYKILT_ALLOW_DOMAINS" in message
+
+
+def _with_login(name: str) -> list[str]:
+    return _messages((HEAD + OPEN).replace("    flow:", f"    login: {name}\n    flow:"))
+
+
+def test_login_name(tmp_path, monkeypatch):
+    monkeypatch.setattr(session, "folder", lambda: tmp_path / "logins")
+    for left, name in ((3600, "portal"), (-1, "old")):
+        session.save(session.Login(name, "https://example.com/", ["example.com"], 8, time.time() + left, {}))
+    assert _with_login("portal") == []
+    (message,) = _with_login("potral")
+    assert message.startswith("--") and "「potral」" in message and "portal" in message.split("保存済み")[1]
+    (message,) = _with_login("old")
+    assert message.startswith("--") and "期限が切れています" in message
+    (message,) = _with_login('"${params.q}"')
+    assert message.startswith("NG")
+
+
+def test_login_refuses_scripts():
+    (message,) = _messages("actions:\n  - {name: s, type: script, command: echo, login: portal}\n")
+    assert message.startswith("NG") and "login" in message and "実行を断ります" in message
 
 
 def test_all_problems_are_listed_not_just_the_first():

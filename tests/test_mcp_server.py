@@ -354,7 +354,8 @@ def test_one_run_at_a_time(llms, monkeypatch):
     assert peak == 1
 
 
-def test_browser_action_over_stdio(llms, tmp_path):
+@pytest.mark.parametrize("command", [["-m", "bykilt", "mcp"], ["-m", "bykilt.mcp_server"]])
+def test_browser_action_over_stdio(llms, tmp_path, command):
     """AI アプリと同じように別プロセスで起動し、実際に Chromium を動かす。"""
     pytest.importorskip("mcp", reason="公式 SDK は Python 3.11 以上の任意インストール")
     import os
@@ -365,7 +366,7 @@ def test_browser_action_over_stdio(llms, tmp_path):
     elsewhere.mkdir()
     target = StdioServerParameters(
         command=sys.executable,
-        args=["-m", "bykilt.mcp_server", "--llms", str(llms), "--no-video"],
+        args=[*command, "--llms", str(llms), "--no-video"],
         env={k: v for k, v in os.environ.items() if not k.startswith("BYKILT_")},
         cwd=str(elsewhere),
     )

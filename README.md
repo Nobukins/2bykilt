@@ -2,7 +2,9 @@
 
 # 2bykilt
 
-毎週くり返しているブラウザ作業を、一度書いておけば何度でも同じように実行できる道具です。操作はコマンド1つか画面のボタン1つで Chromium が実行し、取り出した内容や画面の画像をファイルに残します。実行のたびに AI に考えさせないので、毎回同じ手順で動きます。
+毎週くり返しているブラウザ作業を、一度書いておけば何度でも同じように実行できる道具です。操作はコマンドか画面のボタンで Chromium が実行し、取り出した内容、画面の画像、実行の記録をファイルに残します。実行のたびに AI に考えさせないので、毎回同じ手順で動きます。
+
+金融機関など、審査が要る職場で使うときは [審査用の表](docs/finance/review.md)、[8週間の試験導入計画](docs/finance/pilot.md)、[架空の金融サイトでの実例](examples/finance/README.md) を先に見てください。
 
 | こんな仕事に | 実例 |
 |---|---|
@@ -64,7 +66,7 @@ bykilt run example-search --query "コピー用紙"
 
 `example-order` は確認画面まで進み、「送信する」を押さずに終わります。`confirm-08.png` で入力内容を確かめられます。`example-search` は、検索結果の画面を `evidence-05.png` に残します。
 
-コマンドの代わりに画面でも使えます。`bykilt` とだけ打つと画面が開くので、アクションを選んで「実行」を押します。
+コマンドの代わりに画面でも使えます。`bykilt` とだけ打つと画面が開くので、操作を選んで値を入れ、「実行」を押します。登録や送信など書き込む操作では、ボタンが「確認へ」に変わり、値を確かめてから動きます（[docs/ui.md](docs/ui.md)）。
 
 自分の仕事に合わせて書き換える方法は [examples/README.md](examples/README.md) にあります。
 
@@ -72,13 +74,26 @@ bykilt run example-search --query "コピー用紙"
 
 ```bash
 bykilt            # 画面を開く（python -m bykilt でも同じ）
-bykilt list       # アクションの一覧
-bykilt run 名前   # アクションを実行（--headed を付けるとブラウザの動きが見える）
+bykilt list       # 操作の一覧
+bykilt run 名前   # 操作を実行（--headed を付けるとブラウザの動きが見える）
+bykilt check      # llms.txt の書き間違いを、実行せずに調べる
 ```
 
-実行結果（スクリーンショット、抽出した内容、録画、ログ、`result.json`）は `artifacts/runs/<時刻>-<名前>/` に残ります。入力した値も `result.json` に残ります。パスワードなどのパラメータには `secret: true` を付けると、`***` になります。実行した人や時刻の記録と、書き換えの確かめ方は [docs/evidence.md](docs/evidence.md) にあります。
+ほかのコマンドは、必要になったときに使います。`bykilt コマンド --help` で指定の一覧が出ます。
 
-同じ作業を何件もまとめて済ませたいときは、一覧表（CSV）を渡して1行ずつ実行できます（[docs/batch.md](docs/batch.md)）。
+| したいこと | コマンド | 説明 |
+|---|---|---|
+| 一覧表（CSV）の行ごとに、まとめて実行する | `bykilt batch` | [docs/batch.md](docs/batch.md) |
+| ブラウザでの操作を記録して、操作を作る | `bykilt record` | [docs/record.md](docs/record.md) |
+| ログインが必要な画面で使う | `bykilt login`、`bykilt logout` | [docs/login.md](docs/login.md) |
+| 承認した操作だけを動かす | `bykilt approve` | [docs/approve.md](docs/approve.md) |
+| 実行の記録が書き換えられていないか確かめる | `bykilt evidence verify` | [docs/evidence.md](docs/evidence.md) |
+| 減った時間と金額を月ごとにまとめる | `bykilt report` | [docs/report.md](docs/report.md) |
+| AI アプリから操作を呼ぶ | `bykilt mcp` | [docs/mcp.md](docs/mcp.md) |
+| ほかのサイトの操作を取り込む | `bykilt import` | [docs/import.md](docs/import.md) |
+| ネットにつながらない Windows に入れる | | [docs/offline.md](docs/offline.md) |
+
+実行結果（スクリーンショット、抽出した内容、録画、ログ、`result.json`）は `artifacts/runs/<時刻>-<名前>/` に残ります。入力した値も `result.json` に残ります。パスワードなどのパラメータには `secret: true` を付けると、`***` になります。実行した人や時刻の記録と、書き換えの確かめ方は [docs/evidence.md](docs/evidence.md) にあります。
 
 ## 操作を記録する（codegen）
 
@@ -97,6 +112,7 @@ actions:
   - name: search-nogtips
     type: browser-control
     description: nogtips を検索して結果を保存
+    effect: read                 # 読むだけ。書き込む操作は write
     params:
       - name: query
         required: true
@@ -120,11 +136,25 @@ actions:
 | `script` | `command` を実行する（codegen の記録や自作スクリプト） |
 | `git-script` | `git` のリポジトリを取ってきて、その中で `command` を実行する |
 
-`flow` で使える手順は `command`（`url`, `wait_until`, `wait_for`）、`click`、`fill_form`、`keyboard_press`、`wait_for`、`wait_for_navigation`、`scroll_to_bottom`、`screenshot`、`extract_content` です。値には `${params.名前}` や `${params.名前|既定値}` を書けます。
+`flow` で使える手順は `command`（`url`, `wait_until`, `wait_for`）、`click`、`fill_form`、`keyboard_press`、`wait_for`、`wait_for_navigation`、`scroll_to_bottom`、`screenshot`、`extract_content` と、業務画面向けの `select`（選択）、`upload`（添付）、`download`（保存）、`extract_table`（表を CSV に）です。値には `${params.名前}` や `${params.名前|既定値}` を書けます。
+
+どの手順にも `timeout` で待つ時間を**秒**で書けます（書かなければ30秒）。遅い画面だけ `timeout: 60` のように延ばします。
+
+操作には、次の印を付けられます。
+
+| 印 | 意味 |
+|---|---|
+| `effect: read` / `write` | 読むだけか、書き込むか。`read` でなければ、画面、まとめ実行、AI から動かす前に人へ確認が出る。`bykilt run` では出ない |
+| `allow_domains: [example.com]` | 書いたサイト以外への通信を止める（`browser-control` だけ） |
+| `login: 名前` | `bykilt login 名前` で保存したログイン状態を使う（`browser-control` だけ） |
+| `secret: true` | `params` の項目に付ける。値を `result.json` に残さない |
+| `manual_minutes: 5` | 手作業なら1件に何分かかるか。`bykilt report` の計算に使う |
+
+業務画面向けの手順、サイトの制限、点検のくわしい説明は [docs/llms-txt.md](docs/llms-txt.md) にあります。
 
 `llms.txt` は素の YAML でも、[llmstxt.org](https://llmstxt.org/) 形式の Markdown に ```` ```yaml ```` ブロックで埋め込んでも読めます。
 
-## ほかのサイトのアクションを取り込む
+## ほかのサイトの操作を取り込む
 
 ```bash
 bykilt import https://example.com/llms.txt --dry-run
@@ -136,7 +166,9 @@ bykilt import https://example.com/llms.txt --strategy rename
 
 ## エージェントから使う
 
-`bykilt list --json` でアクションと引数の一覧を、`bykilt run <name> --json` で実行結果（成否、出力ファイル、所要時間、エラー）を JSON で受け取れます。終了コードは成功 0、実行失敗 1、使い方の誤り 2 です。
+`bykilt list --json` で操作と引数の一覧を、`bykilt run <name> --json` で実行結果（成否、出力ファイル、所要時間、エラー）を JSON で受け取れます。終了コードは成功 0、実行失敗 1、使い方の誤り 2 です。
+
+Claude などの AI アプリに道具として渡すには、`bykilt mcp` を登録します。書き込む操作は、呼ばれるたびに人の承認を求めます（[docs/mcp.md](docs/mcp.md)）。
 
 ## 設定
 
@@ -144,7 +176,9 @@ bykilt import https://example.com/llms.txt --strategy rename
 |---|---|
 | `BYKILT_LLMS` | 使う llms.txt（既定 `./llms.txt`） |
 | `BYKILT_ARTIFACTS` | 結果の保存先（既定 `./artifacts`） |
-| `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` | 使う Chromium / Chrome の実行ファイル |
+| `BYKILT_APPROVED` | 承認台帳の場所。入れると、[承認した操作](docs/approve.md)だけが動く |
+| `BYKILT_ALLOW_DOMAINS` | すべての操作で[開けるサイト](docs/llms-txt.md#開けるサイトを制限する)。例: `app.example.com,*.cdn.example.com` |
+| `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` | 使う Chromium / Chrome / Edge の実行ファイル |
 
 `script` を実行するとき、子プロセスには `RECORDING_PATH` / `BYKILT_RUN_DIR`（結果の保存先）と `BYKILT_HEADLESS` が渡ります。
 

@@ -21,6 +21,11 @@ def run_script(
     action: Action, params: dict[str, str], run_dir: Path, headless: bool, root: Path, record_video: bool = True
 ) -> list[str]:
     _refuse_if_limited(action)
+    if "login" in action.raw:  # 黙って無視すると、ログインなしの画面で動いてしまう
+        raise ActionError(
+            f"{action.name}: {action.type} の操作では login を使えないので、実行しませんでした。"
+            "ログイン状態を使うには、browser-control の操作に書き換えてください"
+        )
     raw = action.raw
     command = raw.get("command")
     if not command:

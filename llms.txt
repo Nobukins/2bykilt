@@ -1,11 +1,13 @@
 # 2bykilt のアクション定義。bykilt list で一覧、bykilt run <name> で実行。
 # 書き方は README.md の「llms.txt の書き方」を参照。
+# effect は、読むだけなら read、書き込むなら write。write は、画面、まとめ実行、AI から動かす前に人へ確認が出る。
 actions:
   # 仕事の実例。先に別のターミナルで練習用サイトを動かしておく（README.md の「はじめかた」）。
   #   python -m http.server 8765 --bind 127.0.0.1 --directory examples/site
   - name: example-prices
     type: browser-control
     description: 実例1 お知らせと価格を取り出す
+    effect: read
     params:
       - name: base
         default: "http://127.0.0.1:8765"
@@ -26,6 +28,7 @@ actions:
   - name: example-order
     type: browser-control
     description: 実例2 注文フォームに入力し、送信の手前で止める
+    effect: read  # 送信しないので read。送信の手順を足すときは write に変える
     params:
       - name: company
         required: true
@@ -73,6 +76,7 @@ actions:
   - name: example-search
     type: browser-control
     description: 実例3 商品を検索し、結果の画面を証拠画像として残す
+    effect: read
     params:
       - name: query
         required: true
@@ -104,6 +108,7 @@ actions:
   - name: get-title
     type: browser-control
     description: nogtips の見出しを取り出す
+    effect: read
     flow:
       - action: command
         url: "https://nogtips.wordpress.com/"
@@ -115,6 +120,7 @@ actions:
   - name: get-yahoo-news
     type: browser-control
     description: Yahoo! JAPAN の見出しを取り出す
+    effect: read
     flow:
       - action: command
         url: "https://yahoo.co.jp/"
@@ -126,6 +132,7 @@ actions:
   - name: search-nogtips
     type: browser-control
     description: nogtips を検索して、画面と見出しを保存する
+    effect: read
     slowmo: 500
     params:
       - name: query
@@ -156,6 +163,7 @@ actions:
   - name: nogtips-recorded
     type: script
     description: codegen で記録したスクリプトの例（myscript/recorded/nogtips_search.py）
+    effect: read
     params:
       - name: query
         default: "業務効率化"
@@ -165,6 +173,7 @@ actions:
   - name: site-defined-script
     type: git-script
     description: 別リポジトリのスクリプトを取ってきて実行する例
+    effect: write  # 取ってくるコードの中身が決まっていないので write
     git: https://github.com/Nobukins/sample-tests.git
     script_path: search_script.py
     version: main
