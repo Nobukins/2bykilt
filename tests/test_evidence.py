@@ -265,3 +265,20 @@ def test_no_video_with_a_real_recorded_script(project):
     result = _run(project, "hello", record_video=False)
     assert result["ok"], result
     assert set(result["files"]) == {"output.log"}
+
+
+def test_verify_finds_files_added_later(project, capsys):
+    run_dir = Path(_run(project, "hello")["run_dir"])
+    (run_dir / "Thumbs.db").write_bytes(b"x")
+    assert _verify(project) == 0
+    (run_dir / "sub" / "confirm-01.png").write_bytes(b"x")
+    assert _verify(project) == 1
+    assert "confirm-01.png は記録の後に足されています" in capsys.readouterr().out
+
+
+def test_file_named_with_a_secret_is_not_reported_as_added(project, capsys):
+    (project / "fail.py").write_text("import os, pathlib, sys\npathlib.Path(os.environ['BYKILT_RUN_DIR'], sys.argv[2] + '.txt').write_text('x')\n", encoding="utf-8")
+    result = _run(project, "login", {"user": "a", "password": "himitsu-no-atai"})
+    assert "***.txt" in result["files"]
+    _verify(project)
+    assert "足されています" not in capsys.readouterr().out
