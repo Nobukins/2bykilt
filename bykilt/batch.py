@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TextIO
 
 from bykilt.actions import Action, ActionError
+from bykilt.approve import effect_label, is_read_only
 
 STATUS, ERROR, RUN_DIR = RESULT_COLUMNS = ("成否", "エラー", "結果フォルダ")
 OK, NG, PENDING = "ok", "NG", "未実行"
@@ -94,11 +95,6 @@ def read_table(path: Path, *, retry: bool = False) -> Table:
     if not rows:
         raise ActionError(f"{path}: 実行する行がありません")
     return Table(header, rows)
-
-
-def is_read_only(action: Action) -> bool:
-    """effect: read と書いた操作だけを読むだけとみなす。印がなければ書き込む操作として扱う。"""
-    return action.raw.get("effect") == "read"
 
 
 def secret_variables(action: Action) -> dict[str, str]:
@@ -214,10 +210,9 @@ def _save(fh: TextIO, table: Table) -> None:
 def confirm(action: Action, count: int, remaining: int) -> bool:
     """書き込むかもしれない操作は、件数を見せて人に確かめる。人がいなければ ActionError。"""
     needs_yes = "確認に答える人がいないため、実行しませんでした。無人で動かすときは --yes を付けてください"
-    kind = "書き込む操作" if action.raw.get("effect") == "write" else "effect の印がなく、書き込むかもしれない操作"
     rest = f"（残りの{remaining}行は実行しません）" if remaining else ""
     # 標準出力をファイルに向けていても見えるように、標準エラーに出す
-    print(f"{action.name}（{kind}）を {count}行に実行します{rest}", file=sys.stderr)
+    print(f"{action.name}（{effect_label(action)}）を {count}行に実行します{rest}", file=sys.stderr)
     if sys.stdin is None or not sys.stdin.isatty():
         raise ActionError(needs_yes)
     print("始めますか？ [y/N]: ", end="", file=sys.stderr, flush=True)

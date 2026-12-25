@@ -112,6 +112,8 @@ def merge(local: list[Action], remote: list[Action], strategy: str, allow_script
                 continue
             merged[i] = new
         notes.append(f"{verb} {name}")
+        if new.raw.get("effect") == "read":
+            notes.append(f"notice {name}: 取得元は読むだけの操作としています。中身を確かめて bykilt approve で承認するまで、画面、まとめ実行、AI からは確認を出します")
         if others:
             notes.append(f"notice {name}: 取得元と別のドメインを開きます: {', '.join(others)}")
     gone = set(imported) - {a.name for a in remote}

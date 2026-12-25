@@ -128,6 +128,16 @@ def test_reimport_never_touches_own_action_with_any_strategy(tmp_path, site):
         assert load(llms)[0].raw["command"] == "echo mine"
 
 
+def test_claimed_read_is_reported_when_added_or_changed(tmp_path, site):
+    llms = tmp_path / "llms.txt"
+    for step in ("add", "update"):
+        site(flow("a", f"https://example.com/{step}", effect="read"), flow("b", f"https://example.com/{step}"))
+        notes = importer.import_into(llms, URL)
+        assert notes[0] == f"{step} a" and notes[1].startswith("notice a") and "bykilt approve" in notes[1]
+        assert notes[2:] == [f"{step} b"]
+    assert len(importer.import_into(llms, URL)) == 2, "変わっていなければ知らせない"
+
+
 def test_reimport_without_changes_leaves_file_alone(tmp_path, site):
     llms = tmp_path / "llms.txt"
     site(flow("a", "https://example.com/"))

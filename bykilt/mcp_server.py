@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from bykilt import __version__
 from bykilt.actions import BROWSER, Action, ActionError, load
+from bykilt.approve import is_read_only
 from bykilt.runner import run
 
 if TYPE_CHECKING:
@@ -35,7 +36,8 @@ INSTRUCTIONS = (
 
 NOT_SUPPORTED = (
     "この操作は人の承認が必要ですが、お使いの AI アプリには確認を出す機能（MCP の elicitation）がないため、実行していません。"
-    "読むだけの操作なら、内容を確かめた人が llms.txt に effect: read と書くと承認なしで動きます"
+    "読むだけの操作なら、内容を確かめた人が llms.txt に effect: read と書くと承認なしで動きます。"
+    "ほかのサイトから取り込んだ操作は、bykilt approve で承認すると動きます"
 )
 NOT_APPROVED = "人が承認しなかったため、実行していません。同じ操作を繰り返さず、どうするかを本人に聞いてください"
 MAX_WAITING = 100  # 返事を待つ確認の上限。超えたら古いものから無効にする
@@ -48,11 +50,6 @@ def safe_name(name: str) -> str:
     digest = hashlib.sha256(name.encode()).hexdigest()[:8]
     stem = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_")[:55]
     return f"{stem or 'action'}-{digest}"
-
-
-def is_read_only(action: Action) -> bool:
-    """effect: read と書いてあるときだけ True。書いていない、書き間違えているときは書き込みとして扱う。"""
-    return action.raw.get("effect") == "read"
 
 
 def secret_names(action: Action) -> set[str]:

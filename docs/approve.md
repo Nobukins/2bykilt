@@ -13,7 +13,7 @@ export BYKILT_APPROVED=/path/to/approved.jsonl     # Windows: set BYKILT_APPROVE
 bykilt run search-nogtips --query "業務効率化"
 ```
 
-`BYKILT_APPROVED` を指定すると、コマンド（`bykilt run`）、画面（`bykilt ui`）、まとめ実行（`bykilt batch`）、AI（`bykilt mcp`）のどこから呼んでも確かめます。指定しなければ、いままでどおり承認なしで動きます。
+`BYKILT_APPROVED` を指定すると、コマンド（`bykilt run`）、画面（`bykilt ui`）、まとめ実行（`bykilt batch`）、AI（`bykilt mcp`）のどこから呼んでも確かめます。指定しなければ、承認なしで動きます。ただし、ほかのサイトから取り込んだ `effect: read` の操作は、`llms.txt` と同じ場所の `approved.jsonl` に承認があるときだけ、確認を省きます（[docs/import.md](import.md)）。
 
 台帳が見つからない、読めない行がある、変数が空、のどれかなら、すべての操作を断ります。
 
