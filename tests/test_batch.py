@@ -1,10 +1,14 @@
 import csv
 import io
+import os
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
+from bykilt import batch as batch_module
 from bykilt import runner
 from bykilt.cli import main
 
@@ -120,7 +124,7 @@ def test_interrupted_run_can_be_resumed(tmp_path, batch, monkeypatch):
     monkeypatch.setattr(runner, "run", stop_at_second)
     assert batch("--csv", _csv(tmp_path, "query\na\nb\nc\n")) == 130
     first = _results(tmp_path)[0]
-    assert [r["成否"] for r in _read(first)] == ["ok", "未実行", "未実行"]
+    assert [r["成否"] for r in _read(first)] == ["ok", "不明", "未実行"]
     assert batch("--retry-failed", first) == 0
     assert [r["成否"] for r in _read(_results(tmp_path)[1])] == ["ok", "ok", "ok"]
     assert len(calls) == 4
@@ -247,3 +251,147 @@ def test_secret_comes_from_the_environment_not_the_table(tmp_path, monkeypatch, 
     assert [p["pass-word"] for p in seen] == ["hunter2", "hunter2"]
     out = capsys.readouterr()
     assert "hunter2" not in out.out + out.err + _results(tmp_path)[0].read_text(encoding="utf-8-sig")
+
+
+@pytest.fixture
+def write_batch(tmp_path):
+    """書き込む操作。動いた行を done.txt に足し、値が hang の行は足してから止まったままになる。"""
+    (tmp_path / "write.py").write_text(
+        "import sys, time\n"
+        "open('done.txt', 'a', encoding='utf-8').write(sys.argv[1] + '\\n')\n"
+        "time.sleep(60 if sys.argv[1] == 'hang' else 0)\n",
+        encoding="utf-8",
+    )
+    llms = tmp_path / "llms.txt"
+    llms.write_text(
+        "actions:\n  - name: check\n    type: script\n    effect: write\n    params:\n"
+        "      - name: query\n        required: true\n    command: python write.py ${params.query}\n",
+        encoding="utf-8",
+    )
+    return lambda *argv: ["--llms", str(llms), "--artifacts", str(tmp_path / "a"), "batch", "check", "--yes", *map(str, argv)]
+
+
+def _done(tmp_path: Path) -> list[str]:
+    path = tmp_path / "done.txt"
+    return path.read_text(encoding="utf-8").split() if path.exists() else []
+
+
+def _edit(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8-sig")
+    assert old in text
+    path.write_text(text.replace(old, new), encoding="utf-8-sig")
+
+
+def test_killed_run_never_repeats_a_write(tmp_path, write_batch, capsys):
+    table = _csv(tmp_path, "query\na\nhang\nc\n")
+    child = subprocess.Popen([sys.executable, "-m", "bykilt", *write_batch("--csv", table)], stdout=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 60
+        while _done(tmp_path) != ["a", "hang"]:
+            assert child.poll() is None and time.monotonic() < deadline
+            time.sleep(0.05)
+        first = _results(tmp_path)[0]
+        # まだ動いている間は、続きも、最初からのやり直しも始めない
+        assert main(write_batch("--retry-failed", first)) == 2
+        assert "まだ動いています" in capsys.readouterr().err
+        assert main(write_batch("--csv", table)) == 2
+    finally:
+        child.kill()  # 電源断や強制終了の代わり
+        child.wait()
+    assert _statuses(tmp_path) == ["ok", "不明", "未実行"]
+    capsys.readouterr()
+
+    # 同じコマンドをもう一度打っても、最初からは動かない
+    assert main(write_batch("--csv", table)) == 2
+    assert "--retry-failed" in capsys.readouterr().err
+
+    # 続きは、不明の行を残して進む
+    assert main(write_batch("--retry-failed", first)) == 1
+    second = _results(tmp_path)[-1]
+    assert _statuses(tmp_path) == ["ok", "不明", "ok"]
+    assert "3行目" in capsys.readouterr().out
+    assert _done(tmp_path) == ["a", "hang", "c"]
+
+    # 古い結果からは続けられない。別の場所に保存し直しても同じ
+    copy = tmp_path / "copy.csv"
+    copy.write_bytes(first.read_bytes())
+    for old in (first, copy):
+        assert main(write_batch("--retry-failed", old)) == 2
+        assert str(second) in capsys.readouterr().err
+
+    # 不明だけになったら、人が直すまで動かない
+    assert main(write_batch("--retry-failed", second)) == 1
+    assert main(write_batch("--retry-failed", second, "--dry-run")) == 1
+    assert "書き込めたか分かりません" in capsys.readouterr().out
+    _edit(second, "hang,不明", "hang,済")
+    assert main(write_batch("--retry-failed", second)) == 2
+    assert "どれかで書いてください" in capsys.readouterr().err
+    _edit(second, "hang,済", "b,未実行")
+    assert main(write_batch("--retry-failed", second)) == 0
+    assert _done(tmp_path) == ["a", "hang", "c", "b"]
+
+
+def test_row_marked_ok_by_a_person_is_not_run(tmp_path, write_batch, monkeypatch):
+    def stop(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(runner, "run", stop)
+        assert main(write_batch("--csv", _csv(tmp_path, "query\na\nb\n"))) == 130
+    first = _results(tmp_path)[0]
+    _edit(first, "a,不明", "a,ＯＫ")
+    assert main(write_batch("--retry-failed", first)) == 0
+    assert _done(tmp_path) == ["b"]
+
+
+def test_unwritable_result_of_a_row_is_unknown(tmp_path, write_batch, monkeypatch):
+    def fail(*args, **kwargs):  # 操作は終わったが、結果を書くところで失敗した
+        raise OSError("disk full")
+
+    monkeypatch.setattr(runner, "run", fail)
+    assert main(write_batch("--csv", _csv(tmp_path, "query\na\n"))) == 1
+    assert _statuses(tmp_path) == ["不明"]
+
+
+def test_stops_before_a_row_when_results_cannot_be_saved(tmp_path, write_batch, monkeypatch, capsys):
+    real, calls = os.replace, []
+
+    def replace(*args):
+        calls.append(1)
+        if len(calls) > 2:  # 1行目を動かしたあと、ずっと開かれたまま
+            raise PermissionError("in use")
+        real(*args)
+
+    monkeypatch.setattr(batch_module, "SAVE_WAIT", 0.1)
+    monkeypatch.setattr(os, "replace", replace)
+    assert main(write_batch("--csv", _csv(tmp_path, "query\na\nb\n"))) == 1
+    assert "止めました" in capsys.readouterr().out
+    assert _done(tmp_path) == ["a"]
+    assert _statuses(tmp_path) == ["不明", "未実行"]
+
+
+def test_waits_while_another_program_holds_the_results(tmp_path, write_batch, monkeypatch):
+    real, calls = os.replace, []
+
+    def replace(*args):
+        calls.append(1)
+        if len(calls) == 3:
+            raise PermissionError("in use")
+        real(*args)
+
+    monkeypatch.setattr(os, "replace", replace)
+    assert main(write_batch("--csv", _csv(tmp_path, "query\na\nb\n"))) == 0
+    assert _statuses(tmp_path) == ["ok", "ok"]
+
+
+@pytest.mark.parametrize("error", ["=1+1: x", "+1", "-1", "@A1", "＝1", "\t=1"])
+def test_error_is_not_a_formula_in_excel(tmp_path, batch, monkeypatch, error):
+    monkeypatch.setattr(runner, "run", lambda *a, **_: {"ok": False, "error": error, "run_dir": "d"})
+    table = _csv(tmp_path, "query\n=1+1\n-5\n")
+    assert batch("--csv", table) == 1
+    rows = _read(_results(tmp_path)[0])
+    assert [r["エラー"] for r in rows] == ["'" + error.strip()] * 2
+    assert [r["query"] for r in rows] == ["=1+1", "-5"]  # 渡された値は変えない。やり直しで同じ値を使うため
+    # 読み戻して保存し直しても、' は増えない
+    assert batch("--retry-failed", _results(tmp_path)[0], "--limit", 1) == 1
+    assert _read(_results(tmp_path)[-1])[1]["エラー"] == "'" + error.strip()

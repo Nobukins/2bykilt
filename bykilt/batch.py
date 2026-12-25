@@ -1,4 +1,8 @@
-"""一覧表（CSV）の1行を1回として、同じアクションを順に実行する。"""
+"""一覧表（CSV）の1行を1回として、同じアクションを順に実行する。
+
+行を動かす前に「不明」と書いて保存し、終わったら本当の結果に置き換える。強制終了や電源断で止まると、
+動いていた行が「不明」のまま残る。書き込む操作では、人が確かめて書き直すまで、その行を動かさない。
+"""
 
 from __future__ import annotations
 
@@ -7,18 +11,26 @@ import io
 import os
 import re
 import sys
+import time
 import unicodedata
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TextIO
+from typing import Any, BinaryIO
 
 from bykilt.actions import Action, ActionError
 from bykilt.approve import effect_label, is_read_only
+from bykilt.evidence import _lock
 
 STATUS, ERROR, RUN_DIR = RESULT_COLUMNS = ("成否", "エラー", "結果フォルダ")
-OK, NG, PENDING = "ok", "NG", "未実行"
+OK, NG, PENDING, UNKNOWN = STATUSES = ("ok", "NG", "未実行", "不明")
 STOP_AFTER = 3  # 続けてこの行数だけ失敗したら止める
+RESULTS = "results.csv"
+NEXT = "next.txt"  # 実行中はロックし、続きを始めたら続きの results.csv の場所を書く
+SAVE_WAIT = 600.0  # Windows の Excel が results.csv を開いている間、閉じるのを待つ秒数
+CUT_OFF = "実行中に止まったため、最後まで動いたか分かりません"
 
 
 @dataclass
@@ -89,12 +101,21 @@ def read_table(path: Path, *, retry: bool = False) -> Table:
             raise ActionError(f"{path}: {number}行目の列が見出しより多いです（値の中のカンマは \" で囲みます）")
         cells = (cells + [""] * width)[:width]
         if retry:
-            rows.append(Row(number, cells[:-3], *cells[-3:]))
+            rows.append(Row(number, cells[:-3], _status(path, number, cells[-3]), *cells[-2:]))
         else:
             rows.append(Row(number, cells))
     if not rows:
         raise ActionError(f"{path}: 実行する行がありません")
     return Table(header, rows)
+
+
+def _status(path: Path, number: int, text: str) -> str:
+    """人が書き直した「成否」も読む。読めない言葉を未実行とみなすと二重に動かすので断る。"""
+    found = unicodedata.normalize("NFKC", text).strip().casefold()
+    for status in STATUSES:
+        if found == status.casefold():
+            return status
+    raise ActionError(f"{path}: {number}行目の{STATUS}は {'、'.join(STATUSES)} のどれかで書いてください（{text!r}）")
 
 
 def secret_variables(action: Action) -> dict[str, str]:
@@ -184,9 +205,12 @@ def check(action: Action, table: Table, targets: list[Row]) -> int:
     return problems
 
 
+def _safe_name(action: Action) -> str:
+    return re.sub(r"[^\w.-]", "_", action.name)
+
+
 def _new_dir(artifacts: Path, action: Action) -> Path:
-    safe = re.sub(r"[^\w.-]", "_", action.name)
-    base = artifacts.resolve() / "batch" / f"{datetime.now():%Y%m%d-%H%M%S}-{safe}"
+    base = artifacts.resolve() / "batch" / f"{datetime.now():%Y%m%d-%H%M%S}-{_safe_name(action)}"
     path, n = base, 1
     while True:
         try:
@@ -197,14 +221,101 @@ def _new_dir(artifacts: Path, action: Action) -> Path:
             path = base.with_name(f"{base.name}-{n}")
 
 
-def _save(fh: TextIO, table: Table) -> None:
-    fh.seek(0)
-    writer = csv.writer(fh)
-    writer.writerow([*table.header, *RESULT_COLUMNS])
-    for row in table.rows:
-        writer.writerow([*row.cells, row.status, row.error, row.run_dir])
-    fh.truncate()
-    fh.flush()
+def _save(path: Path, table: Table) -> None:
+    """電源が切れても、前の中身か新しい中身のどちらかが丸ごと残るように書く。"""
+    temp = path.with_suffix(".tmp")
+    with temp.open("w", encoding="utf-8-sig", newline="") as fh:  # BOM は Excel 用
+        writer = csv.writer(fh)
+        writer.writerow([*table.header, *RESULT_COLUMNS])
+        writer.writerows([*row.cells, row.status, _as_text(row.error), row.run_dir] for row in table.rows)
+        fh.flush()
+        os.fsync(fh.fileno())
+    _when_free(lambda: os.replace(temp, path), path)
+    if os.name == "nt":  # 置き換えたことまでディスクに届ける
+        _when_free(lambda: _sync(path, os.O_RDWR), path)
+    else:
+        with suppress(OSError):  # フォルダの fsync ができないディスクもある
+            _sync(path.parent, os.O_RDONLY)
+
+
+def _as_text(cell: str) -> str:
+    """エラー文には操作名やサイトの言葉が入る。Excel が数式として動かさないように ' を付ける。"""
+    return "'" + cell if unicodedata.normalize("NFKC", cell[:1]) in ("=", "+", "-", "@", "\t", "\r", "\n") else cell
+
+
+def _sync(path: Path, flags: int) -> None:
+    fd = os.open(path, flags)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _when_free(step: Callable[[], None], path: Path) -> None:
+    """Windows では、Excel などが開いているファイルを置き換えられない。閉じるまで待つ。"""
+    start, told = time.monotonic(), False
+    while True:
+        try:
+            return step()
+        except PermissionError:
+            waited = time.monotonic() - start
+            if waited > SAVE_WAIT:
+                raise
+            if waited > 2 and not told:
+                print(f"{path} をほかのソフトが開いているので待っています。閉じると続けます", file=sys.stderr, flush=True)
+                told = True
+            time.sleep(0.05)
+
+
+@contextmanager
+def _hold(folder: Path) -> Iterator[BinaryIO]:
+    """この結果を、ほかの bykilt batch に同時に使わせない。強制終了や電源断のときは OS が外す。"""
+    try:
+        fh = (folder / NEXT).open("a+b")
+    except OSError as e:
+        raise ActionError(f"{folder / NEXT} を開けないため、始めませんでした（{e.strerror}）") from e
+    with fh:
+        try:
+            _lock(fh.fileno(), True)
+        except OSError as e:
+            if isinstance(e, (BlockingIOError, PermissionError)):
+                raise ActionError(f"この結果のまとめ実行は、まだ動いています: {folder}") from e
+            raise ActionError(f"{folder / NEXT} をロックできないため、始めませんでした（{e}）") from e
+        try:
+            yield fh
+        finally:
+            _lock(fh.fileno(), False)
+
+
+def _next_of(folder: Path) -> str:
+    """この結果の続きを始めていれば、続きの results.csv の場所。"""
+    try:
+        return (folder / NEXT).read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ""
+
+
+def _batch_dir(source: Path, table: Table) -> Path | None:
+    """渡された結果を作ったまとめ実行のフォルダ。別の場所に保存し直したものは、中の結果フォルダからたどる。"""
+    if (source.parent / NEXT).is_file():
+        return source.parent
+    paths = [p for row in table.rows if row.run_dir for p in (Path(row.run_dir), *Path(row.run_dir).parents)]
+    folders = {p.parent for p in paths if re.fullmatch(r"row-\d+", p.name)}
+    # 名前は日時で始まるので、いちばん後ろが最後の実行
+    return max((f for f in folders if f.is_dir()), key=lambda f: f.name, default=None)
+
+
+def _cut_off_before(artifacts: Path, action: Action, table: Table) -> Path | None:
+    """同じ一覧表を実行していて途中で止まり、まだ続きを始めていない results.csv。"""
+    for path in sorted((artifacts / "batch").glob(f"*-{_safe_name(action)}*/{RESULTS}"), reverse=True):
+        try:
+            old = read_table(path, retry=True)
+            if any(row.status == UNKNOWN for row in old.rows) and not _next_of(path.parent):
+                if old.header == table.header and [r.cells for r in old.rows] == [r.cells for r in table.rows]:
+                    return path
+        except (ActionError, OSError):
+            continue  # ほかの用途のファイルや壊れたファイル
+    return None
 
 
 def confirm(action: Action, count: int, remaining: int) -> bool:
@@ -243,14 +354,22 @@ def run_batch(
     """
     table = read_table(source, retry=retry)
     refuse_secret_columns(action, table, source)
-    targets = [row for row in table.rows if row.status != OK]
+    read_only = is_read_only(action)
+    # 読むだけの操作は二重に動いても困らないので、「不明」の行もやり直す
+    held = [] if read_only else [row for row in table.rows if row.status == UNKNOWN]
+    targets = [row for row in table.rows if row.status != OK and (read_only or row.status != UNKNOWN)]
+    if not targets and held:
+        _ask_to_check(held)
+        return 1
     if not targets:
         print("やり直す行はありません（すべて成功しています）")
         return 0
+    if held:
+        print(f"「{UNKNOWN}」の{len(held)}行は実行しません: {', '.join(str(row.number) for row in held)}行目", flush=True)
     waiting = len(targets)
     targets = targets[:limit]
     if dry_run:
-        return 1 if check(action, table, targets) else 0
+        return 1 if check(action, table, targets) or held else 0
     missing = missing_columns(action, table)
     if missing:
         raise ActionError(f"{source}: 足りない列があります: {', '.join(missing)}（--dry-run で確認できます）")
@@ -260,60 +379,120 @@ def run_batch(
     extra = extra_columns(action, table)
     if extra:
         print(f"使わない列: {', '.join(extra)}", flush=True)
-    if not yes and not is_read_only(action):
-        try:
-            if not confirm(action, len(targets), waiting - len(targets)):
-                print("実行しませんでした")
-                return 2
-        except KeyboardInterrupt:
-            print("実行しませんでした")
-            return 130
 
+    options = {"root": root, "headless": headless, "record_video": record_video}
+    if read_only:
+        return _execute(action, table, targets, artifacts, stop_after, options)
+    if not retry and (cut_off := _cut_off_before(artifacts, action, table)):
+        note = (
+            f"同じ一覧表のまとめ実行が、途中で止まったか、まだ動いています: {cut_off}\n"
+            "最初から実行すると、終わった行も二重に動きます。"
+            f'続きから進めるなら: bykilt batch {action.name} --retry-failed "{cut_off}"'
+        )
+        if yes:
+            raise ActionError(f"{note}\nそれでも最初から実行するなら、--yes を外して確認に答えてください")
+        print(f"注意: {note}", file=sys.stderr)
+    before = _batch_dir(source, table) if retry else None
+    with _hold(before) if before else nullcontext() as marker:
+        if before and (newer := _next_of(before)):
+            raise ActionError(f"この結果の続きは、もう始めています。二重に動かさないよう、新しい結果を渡してください: {newer}")
+        if not yes:
+            try:
+                if not confirm(action, len(targets), waiting - len(targets)):
+                    print("実行しませんでした")
+                    return 2
+            except KeyboardInterrupt:
+                print("実行しませんでした")
+                return 130
+        return _execute(action, table, targets, artifacts, stop_after, options, marker) or (1 if held else 0)
+
+
+def _ask_to_check(rows: list[Row]) -> None:
+    held = [row for row in rows if row.status == UNKNOWN]
+    print(f"「{UNKNOWN}」の{len(held)}行は、書き込めたか分かりません。二重に動かさないよう、確かめるまで実行しません:")
+    for row in held:
+        print(f"  {row.number}行目  {row.run_dir}")
+    print(f"  相手の画面を確かめ、書き込めていれば {STATUS} を {OK} に、いなければ {PENDING} に直して、もう一度渡してください", flush=True)
+
+
+def _execute(
+    action: Action,
+    table: Table,
+    targets: list[Row],
+    artifacts: Path,
+    stop_after: int,
+    options: dict[str, Any],
+    marker: BinaryIO | None = None,
+) -> int:
+    """行を順に動かす。marker は続きの元になった結果の next.txt。"""
     from bykilt.runner import run
 
     batch_dir = _new_dir(artifacts, action)
-    results = batch_dir / "results.csv"
+    results = batch_dir / RESULTS
     secrets = secret_values(action)
-    streak = 0
     for row in targets:
         row.status, row.error, row.run_dir = PENDING, "", ""
-    # 途中で止まってもそこまでの結果が残るように、開いたまま1行ごとに書き直す（BOM は Excel 用）
-    with results.open("w", encoding="utf-8-sig", newline="") as fh:
-        _save(fh, table)
+    code, streak = 1, 0
+    with _hold(batch_dir):
+        try:
+            _save(results, table)
+            if marker:  # 1行目を動かす前に、元の結果から二度と続けられないようにする
+                marker.write(str(results).encode("utf-8"))
+                marker.flush()
+                os.fsync(marker.fileno())
+        except OSError as e:
+            raise ActionError(f"結果を保存できないため、始めませんでした: {e}") from e
+        print(f"途中の結果: {results}", flush=True)
         try:
             for done, row in enumerate(targets, start=1):
-                _run_row(run, action, {**table.values(row), **secrets}, row, batch_dir, root=root, headless=headless, record_video=record_video)
-                _save(fh, table)
+                folder = batch_dir / f"row-{row.number:04d}"
+                row.status, row.error, row.run_dir = UNKNOWN, CUT_OFF, str(folder)
+                try:
+                    _save(results, table)  # 前の行の結果も、ここで一緒に残る
+                except OSError as e:
+                    row.status, row.error, row.run_dir = PENDING, "", ""
+                    print(f"結果を保存できないので止めました: {e}")
+                    break
+                _run_row(run, action, {**table.values(row), **secrets}, row, folder, options)
                 note = f": {row.error.splitlines()[0]}" if row.error else ""
                 print(f"[{done}/{len(targets)}] {row.status}  {row.number}行目{note}", flush=True)
                 streak = 0 if row.status == OK else streak + 1
                 if stop_after and streak >= stop_after and done < len(targets):
                     print(f"{streak}行続けて失敗したので止めました。残りの{len(targets) - done}行は実行していません")
                     break
+            code = 0 if all(row.status == OK for row in targets) else 1
         except KeyboardInterrupt:
             print("中断しました")
             code = 130
-        else:
-            code = 1 if any(row.status != OK for row in targets) else 0
+        finally:
+            try:
+                _save(results, table)
+            except OSError as e:
+                print(f"最後の結果を保存できませんでした。最後に動いた行は「{UNKNOWN}」のままです: {e}", file=sys.stderr)
+                code = code or 1
 
-    ok = sum(row.status == OK for row in targets)
-    ng = sum(row.status == NG for row in targets)
-    print(f"成功 {ok}行 / 失敗 {ng}行 / 未実行 {waiting - ok - ng}行")
+    count = {status: sum(row.status == status for row in targets) for status in STATUSES}
+    left = [row for row in table.rows if row.status != OK]
+    unknown = sum(row.status == UNKNOWN for row in left)
+    pending = len(left) - count[NG] - unknown
+    print(f"成功 {count[OK]}行 / 失敗 {count[NG]}行 / 未実行 {pending}行" + (f" / 不明 {unknown}行" if unknown else ""))
     print(f"結果: {results}")
-    if ok < waiting:
+    if unknown and not is_read_only(action):
+        _ask_to_check(table.rows)
+    if left:
         print(f'やり直しと続き: bykilt batch {action.name} --retry-failed "{results}"')
     return code
 
 
-def _run_row(run, action: Action, values: dict[str, str], row: Row, batch_dir: Path, **options) -> None:
+def _run_row(run, action: Action, values: dict[str, str], row: Row, folder: Path, options: dict[str, Any]) -> None:
     try:
         params = row_params(action, values)
-        result = run(action, params, artifacts=batch_dir / f"row-{row.number:04d}", **options)
-    except Exception as e:  # 保存先を作れないなど。残りの行は続ける
-        row.status, row.error = NG, f"{type(e).__name__}: {e}"
+        result = run(action, params, artifacts=folder, **options)
+    except Exception as e:  # 結果を書けないなど。操作は終わっているかもしれない。残りの行は続ける
+        row.error = f"{type(e).__name__}: {e}"
         return
     row.run_dir = result["run_dir"]
     if result["ok"]:
-        row.status = OK
+        row.status, row.error = OK, ""
     else:
         row.status, row.error = NG, result["error"].strip() or "原因不明の失敗"
