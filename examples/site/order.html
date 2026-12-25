@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>注文フォーム | 見本商店（練習用）</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav><a href="index.html">お知らせと価格</a><a href="order.html">注文フォーム</a><a href="search.html">商品検索</a></nav>
+<h1>注文フォーム</h1>
+<p class="note">2bykilt の練習用ページです。店も商品も架空です。</p>
+<form id="order">
+  <label>会社名<input id="company" required></label>
+  <label>商品<input id="item" required></label>
+  <label>数量<input id="quantity" type="number" min="1" required></label>
+  <label>備考<textarea id="memo" rows="3"></textarea></label>
+  <button id="to-confirm">確認画面へ</button>
+</form>
+<section id="confirm" hidden>
+  <h2>入力内容の確認</h2>
+  <table><tbody>
+    <tr><th>会社名</th><td data-from="company"></td></tr>
+    <tr><th>商品</th><td data-from="item"></td></tr>
+    <tr><th>数量</th><td data-from="quantity"></td></tr>
+    <tr><th>備考</th><td data-from="memo"></td></tr>
+  </tbody></table>
+  <p>この内容でよければ「送信する」を押してください。</p>
+  <form action="order-sent.html"><button id="send">送信する</button></form>
+</section>
+<script>
+document.getElementById('order').addEventListener('submit', (e) => {
+  e.preventDefault();
+  for (const td of document.querySelectorAll('[data-from]')) {
+    td.textContent = document.getElementById(td.dataset.from).value;
+  }
+  e.target.hidden = true;
+  document.getElementById('confirm').hidden = false;
+});
+</script>
+</body>
+</html>

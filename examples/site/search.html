@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>商品検索 | 見本商店（練習用）</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav><a href="index.html">お知らせと価格</a><a href="order.html">注文フォーム</a><a href="search.html">商品検索</a></nav>
+<h1>商品検索</h1>
+<p class="note">2bykilt の練習用ページです。店も商品も架空です。</p>
+<form>
+  <label>検索語<input id="q" name="q"></label>
+  <button id="go">検索</button>
+</form>
+<section id="results" hidden>
+  <h2 id="summary"></h2>
+  <ul id="hits"></ul>
+</section>
+<script>
+const items = ['コピー用紙 A4', 'コピー用紙 A3', 'ボールペン 10本', '封筒 100枚', '付箋 5色'];
+const q = new URLSearchParams(location.search).get('q');
+if (q !== null) {
+  const hits = items.filter((name) => name.includes(q));
+  document.getElementById('q').value = q;
+  document.getElementById('summary').textContent = `「${q}」の検索結果: ${hits.length}件`;
+  for (const name of hits) {
+    const li = document.createElement('li');
+    li.textContent = name;
+    document.getElementById('hits').append(li);
+  }
+  document.getElementById('results').hidden = false;
+}
+</script>
+</body>
+</html>

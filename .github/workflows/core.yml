@@ -25,16 +25,17 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: pyproject.toml
+      # --with-deps は Linux だけ。Windows では使わない Media Foundation の追加に2分半かかる
       - name: Install
         run: |
           pip install -e ".[dev]"
-          python -m playwright install --with-deps chromium
+          python -m playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
       - name: Test
         run: python -m pytest -p no:cacheprovider -v
       - name: Smoke (CLI)
@@ -46,9 +47,24 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@v2
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # マージの判断はこの1つを見る。検査を足したら needs にも足す
+  gate:
+    needs: [test, secrets]
+    if: always()  # 付けないと、前の検査が失敗したとき「飛ばし」になり、GitHub は合格とみなす
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: 全部の検査が成功したか
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$NEEDS"
