@@ -440,7 +440,7 @@ def moving():
                 typed.append(self.path)
             there = f"http://localhost:{self.server.server_address[1]}/there"
             here = f"<button id=go onclick=\"setTimeout(() => location.href = '{there}', 300)\">go</button>"
-            redraw = "<div id=box><input id=again></div><script>let n = 0; const t = setInterval(() => { box.innerHTML = '<input id=again>'; if (++n > 20) clearInterval(t) }, 20)</script>"
+            redraw = "<div id=box><input id=again></div>"
             other = "<input id=memo oninput=\"fetch('/typed')\"><button id=ok onclick=\"fetch('/typed')\">ok</button><select id=s onchange=\"fetch('/typed')\"><option>a<option>b</select>"
             body = (other if self.path == "/there" else here + redraw).encode()
             self.send_response(200)
@@ -475,8 +475,18 @@ def test_nothing_is_typed_after_moving_to_another_site(moving, step):
     assert page.url.endswith("/there") and typed == []
 
 
-def test_redrawn_element_is_found_again(moving):
+def test_redrawn_element_is_found_again(moving, monkeypatch):
     only, page, _ = moving
-    page.wait_for_timeout(500)
+    checks = []
+
+    def redraw_once(*args):
+        """要素をつかんだ直後に、画面が描き直されて要素が入れ替わる。"""
+        checks.append(args)
+        if len(checks) == 1:
+            page.evaluate("box.innerHTML = '<input id=again>'")
+        return False
+
+    monkeypatch.setattr(profile, "off_site", redraw_once)
     only.fill("#again", "x")
     assert page.input_value("#again") == "x"
+    assert len(checks) == 2, "つかみ直していない"
