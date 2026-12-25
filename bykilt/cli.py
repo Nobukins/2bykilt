@@ -1,4 +1,4 @@
-"""bykilt コマンド: list / run / batch / record / import / ui。"""
+"""bykilt コマンド: list / run / batch / record / login / import / ui。"""
 
 from __future__ import annotations
 
@@ -72,6 +72,17 @@ def _parser() -> argparse.ArgumentParser:
     rec.add_argument("--name", required=True)
     rec.add_argument("--out", help="記録したスクリプトの保存先（既定: myscript/recorded/<name>.py）")
     rec.add_argument("--from-script", help="記録せず、既存の codegen スクリプトを取り込む")
+
+    signin = sub.add_parser("login", parents=[common], help="画面で一度ログインし、その状態を以後の実行で使う（名前なしなら保存したものの一覧）")
+    signin.add_argument("name", nargs="?", help="ログインの名前。llms.txt の操作に login: 名前 と書くと使われる")
+    signin.add_argument("--url", help="ログイン画面のURL（2回目からは省ける）")
+    signin.add_argument("--site", action="append", default=[], metavar="サイト", help="ログイン画面と別のサイトも使うとき、その名前（何度でも書ける）")
+    signin.add_argument("--hours", type=_count(1), metavar="時間", help="使える時間（既定: 8、最大: 720）")
+
+    out = sub.add_parser("logout", parents=[common], help="保存したログイン状態をこのPCから消す")
+    which = out.add_mutually_exclusive_group(required=True)
+    which.add_argument("name", nargs="?")
+    which.add_argument("--all", action="store_true", help="すべて消す")
 
     ui = sub.add_parser("ui", parents=[common], help="ブラウザで使う画面を開く")
     ui.add_argument("--host", default="127.0.0.1")
@@ -162,6 +173,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(_no_llms(llms), file=sys.stderr)
             serve(llms, Path(args.artifacts), args.host, args.port, args.headed, not args.no_open)
             return 0
+        if args.cmd == "login":
+            return _login(args)
+        if args.cmd == "logout":
+            return _logout(args)
         if args.cmd == "import":
             from bykilt.importer import import_into
 
@@ -222,6 +237,35 @@ def _batch(llms: Path, root: Path, args: argparse.Namespace) -> int:
         headless=not args.headed,
         record_video=not args.no_video,
     )
+
+
+def _login(args: argparse.Namespace) -> int:
+    from bykilt import session
+
+    if args.name is None:
+        if args.url or args.site or args.hours:
+            raise ActionError("ログインの名前を付けてください。例: bykilt login portal --url https://app.example.com/login")
+        found = list(session.saved())
+        for item in found:
+            if isinstance(item, ActionError):
+                print(f"NG  {item}", file=sys.stderr)
+            else:
+                print(f"{item.name}  {', '.join(item.sites)}  {item.until} {'まで' if item.usable else 'で期限切れ'}")
+        if not found:
+            print("保存したログインはありません")
+        return 0
+    login = session.sign_in(args.name, args.url, args.site, args.hours)
+    print(f"保存しました: {login.name}（{', '.join(login.sites)} 専用、{login.until} まで）")
+    print(f"  使う操作に login: {login.name} と書いてください。消すには bykilt logout {login.name}")
+    return 0
+
+
+def _logout(args: argparse.Namespace) -> int:
+    from bykilt import session
+
+    count = session.remove(None if args.all else session.check_name(args.name))
+    print(f"このPCから消しました（{count}件）" if count else "保存したログインはありません")
+    return 0
 
 
 def _record(llms: Path, root: Path, args: argparse.Namespace) -> int:
