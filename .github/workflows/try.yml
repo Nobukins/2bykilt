@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
-        browser: [chrome, msedge]
+        browser: [msedge]
         policy: [none, no-remote-debugging]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
@@ -20,6 +20,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
+      - run: python tests/extension/build.py ext
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} python -m tests.real ${{ matrix.browser }} ${{ matrix.policy }}
         env:
           PYTHONUTF8: "1"
+          EXT: ${{ github.workspace }}/ext

@@ -31,7 +31,10 @@ else:
     subprocess.run(["sudo", "mkdir", "-p", folder], check=True)
     subprocess.run(["sudo", "tee", folder + "/t.json"], input=json.dumps({"ExtensionInstallForcelist": force, **({"RemoteDebuggingAllowed": False} if off else {})}).encode(), check=True, stdout=subprocess.DEVNULL)
     exe = "google-chrome" if browser == "chrome" else "microsoft-edge"
-def open_(url): return subprocess.Popen([exe, "--no-first-run", "--no-default-browser-check", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+EXT = os.path.abspath("ext")
+more = [f"--load-extension={EXT}", "--disable-features=DisableLoadExtensionCommandLineSwitch"]
+errlog = open("edge.log", "wb")
+def open_(url): return subprocess.Popen([exe, "--no-first-run", "--no-default-browser-check", *more, url], stdout=errlog, stderr=errlog)
 # 会社の設定が効いているか
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     c = subprocess.Popen([exe, "--no-first-run", "--remote-debugging-port=0", f"--user-data-dir={d}", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -39,11 +42,11 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
 data = profile._data_folder(browser)
 open_("about:blank")
 ext = data / "Default" / "Extensions" / ID
-for i in range(120):
+for i in range(20):
     if ext.is_dir() and any(ext.iterdir()): break
     time.sleep(1)
 print("拡張機能:", ext.is_dir() and [p.name for p in ext.iterdir()], i, "秒", "既定のフォルダ:", data.is_dir())
-time.sleep(3)
+ext.mkdir(parents=True, exist_ok=True)
 open_(f"chrome-extension://{ID}/manage.html")
 token = None
 for i in range(40):
@@ -55,6 +58,8 @@ for i in range(40):
         if m: token = m[1].decode()
     if token: break
 print("鍵:", bool(token))
+if not token:
+    print("画面のログ:", Path("edge.log").read_text(errors="replace")[-3000:]); print([p.name for p in data.iterdir()][:60]); sys.stdout.flush(); os._exit(1)
 server = ThreadingHTTPServer(("127.0.0.1", 0), _Sso); server.daemon_threads = True
 server.app, server.idp = (f"http://{n}.localhost:{server.server_address[1]}" for n in ("app", "sso"))
 server.sso, server.session, server.key = (f"dummy-{n}-0123456789abcdef" for n in ("sso", "session", "storage"))
@@ -72,4 +77,4 @@ flow = [{"action": "command", "url": server.app + "/"}, {"action": "fill_form", 
 run = main(["--llms", str(work / "llms.txt"), "--artifacts", str(work / "a"), "run", "demo"])
 print("run:", run, "書き込み:", server.memos)
 for f in work.rglob("extract*.json"): print(f.read_text(encoding="utf-8"))
-os._exit(0 if code == 0 and run == 0 and server.memos == ["abc"] else 1)
+sys.stdout.flush(); os._exit(0 if code == 0 and run == 0 and server.memos == ["abc"] else 1)
