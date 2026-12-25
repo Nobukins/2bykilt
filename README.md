@@ -71,6 +71,8 @@ bykilt run 名前   # アクションを実行（--headed を付けるとブラ�
 
 実行結果（スクリーンショット、抽出した内容、録画、ログ、`result.json`）は `artifacts/runs/<時刻>-<名前>/` に残ります。入力した値も `result.json` にそのまま残るので、パスワードは渡さないでください。
 
+同じ作業を何件もまとめて済ませたいときは、一覧表（CSV）を渡して1行ずつ実行できます（[docs/batch.md](docs/batch.md)）。
+
 ## 操作を記録する（codegen）
 
 ```bash
