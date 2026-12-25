@@ -16,7 +16,7 @@ pip install -e ".[dev]"
 python -m playwright install chromium
 ```
 
-Chromium をダウンロードできない環境では、入っている Chrome か Chromium の実行ファイルを `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` に指定する。
+Chromium をダウンロードできない環境では、入っている Chrome か Chromium の実行ファイルを `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` に指定する。ただし記録したスクリプトはこの指定を見ないので、`test_adapted_script_runs_in_chromium` だけは失敗する。このテストは CI の結果で確かめ、報告にもそう書く。
 
 ## 2. 通しで確かめる
 
