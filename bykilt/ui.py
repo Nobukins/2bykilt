@@ -17,7 +17,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from bykilt.actions import Action, ActionError, Param, find, load
-from bykilt.mcp_server import MAX_WAITING, _visible, is_read_only, secret_names
+from bykilt.approve import effect_label, is_read_only
+from bykilt.mcp_server import MAX_WAITING, _visible, secret_names
 
 _LOCK = threading.Lock()  # 同時に1つだけ実行する
 
@@ -83,7 +84,6 @@ def _confirm_page(action: Action, params: dict[str, str], token: str, note: str 
     hidden = secret_names(action)
     values = action.resolve_params(params)
     shown = {**{p.name: "" for p in action.params}, **values}
-    kind = "書き込む操作" if action.raw.get("effect") == "write" else "effect の印がなく、書き込むかもしれない操作"
     rows = "".join(
         f"<p>{html.escape(_visible(k))}: <b class=value>{html.escape(('***' if k in hidden else _visible(v)) if v else '（空欄）')}</b></p>"
         for k, v in shown.items()
@@ -93,7 +93,7 @@ def _confirm_page(action: Action, params: dict[str, str], token: str, note: str 
         f"確認: {_visible(action.name)}",
         f"{f'<p class=ng>{html.escape(note)}</p>' if note else ''}"
         f"<h1>操作「{html.escape(_visible(action.name))}」を実行しようとしています</h1>"
-        f"<p class=sub>{kind}です。まだ実行していません。</p>"
+        f"<p class=sub>{effect_label(action)}です。まだ実行していません。</p>"
         f"<div class=card>{description}{rows or '<p>渡す値はありません。</p>'}</div>"
         "<p>この内容で実行してよければ「実行する」を押してください。</p>"
         f"<form method=post action='/confirm/{token}'><button>実行する</button>{RUNNING}</form>"

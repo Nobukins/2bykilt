@@ -162,6 +162,7 @@ bykilt import https://example.com/llms.txt --strategy rename
 ```
 
 `script` と `git-script` は手元でコマンドが動くので、`--allow-scripts` を付けたときだけ取り込みます。
+取り込んだ操作は、`effect: read` と書いてあっても、中身を確かめて `bykilt approve` で承認するまで、動かす前に確認が出ます。
 同じ URL から取り込み直したときの動きは [docs/import.md](docs/import.md) にあります。
 
 ## エージェントから使う

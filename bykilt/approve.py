@@ -19,6 +19,7 @@ from typing import Any
 from bykilt.actions import _PLACEHOLDER, BROWSER, GIT_SCRIPT, Action, ActionError, fill, find, load
 from bykilt.scripts import _split
 
+LEDGER = "approved.jsonl"  # 場所の指定がないとき、llms.txt と同じフォルダに置く台帳
 _COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _PYTEST = re.compile(r"(pytest|py\.test)(\.exe)?", re.I)
 _INTERPRETER = re.compile(
@@ -252,6 +253,37 @@ def check(action: Action, ledger: str) -> None:
         )
 
 
+def is_read_only(action: Action) -> bool:
+    """人に聞かずに動かしてよいか。effect: read と書いた操作だけを読むだけとみなす。
+
+    取り込んだ操作（source がある）の印は取得元の申告なので、使う人が今の中身を承認しているときだけ信じる。
+    """
+    if action.raw.get("effect") != "read":
+        return False
+    if "source" not in action.raw:
+        return True
+    ledger = os.environ.get("BYKILT_APPROVED")
+    if ledger is None:
+        if action.root is None:
+            return False
+        ledger = str(action.root / LEDGER)
+    try:
+        check(action, ledger)
+    except ActionError:
+        return False
+    return True
+
+
+def effect_label(action: Action) -> str:
+    """確認を出すときに、その理由として見せる言葉。"""
+    effect = action.raw.get("effect")
+    if effect == "write":
+        return "書き込む操作"
+    if effect == "read":
+        return "取得元は読むだけとしていて、手元ではまだ承認していない操作"
+    return "effect の印がなく、書き込むかもしれない操作"
+
+
 def approve(action: Action, by: str, ledger: Path) -> tuple[dict[str, str], list[Path]]:
     """承認を台帳の末尾に足す。書いた内容と、指紋に含めたファイルを返す。"""
     by = by.strip()
@@ -292,7 +324,7 @@ def add_arguments(ap: argparse.ArgumentParser) -> None:
 
 def execute(args: argparse.Namespace) -> int:
     llms = Path(args.llms)
-    ledger = Path(args.ledger) if args.ledger else llms.resolve().parent / "approved.jsonl"
+    ledger = Path(args.ledger) if args.ledger else llms.resolve().parent / LEDGER
     try:
         action = find(load(llms), args.name)
         entry, files = approve(action, args.by, ledger)

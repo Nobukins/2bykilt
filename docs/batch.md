@@ -49,7 +49,7 @@ bykilt batch search-nogtips --retry-failed artifacts/batch/20261225-150000-searc
     effect: read   # 読むだけ。書き込む操作は write
 ```
 
-`effect: read` の操作はすぐに始まります。`effect: write` の操作と、`effect` を書いていない操作は、件数を表示して `y` と答えたときだけ始まります。
+`effect: read` の操作はすぐに始まります。`effect: write` の操作と、`effect` を書いていない操作は、件数を表示して `y` と答えたときだけ始まります。ほかのサイトから取り込んだ操作は、`effect: read` でも[承認するまで](import.md)確認が出ます。
 
 タスクスケジューラーなど、答える人がいない実行では `--yes` を付けてください。付けないと1行も実行せずに止まります（終了コード 2）。
 

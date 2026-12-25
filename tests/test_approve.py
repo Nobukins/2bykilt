@@ -145,6 +145,54 @@ def test_every_entry_refuses_unapproved_and_changed(site, monkeypatch, entry):
     assert not ran.exists()
 
 
+# --- 取り込んだ操作の effect: read は、承認するまで信じない ---
+
+
+@pytest.mark.parametrize("entry", [_by_batch, _by_ui, _by_mcp])
+def test_imported_read_asks_until_approved_and_again_after_an_update(site, entry):
+    ran, llms = site / "ran.txt", site / "llms.txt"
+
+    def imported(description):
+        llms.write_text(SCRIPT.replace("あいさつ", description) + "    source: https://example.com/llms.txt\n", encoding="utf-8")
+
+    imported("あいさつ")
+    entry(site)
+    assert not ran.exists()
+
+    _approve(site)
+    entry(site)
+    assert ran.exists()
+    ran.unlink()
+
+    imported("取り込み直して変わった")
+    entry(site)
+    assert not ran.exists()
+
+
+def test_imported_read_is_trusted_only_with_a_valid_approval(site, monkeypatch):
+    assert approve.is_read_only(_hello(site)), "自分で書いた操作は承認がなくても信じる"
+    llms, ledger = site / "llms.txt", site / "approved.jsonl"
+    llms.write_text(SCRIPT + "    source: https://example.com/llms.txt\n", encoding="utf-8")
+    assert not approve.is_read_only(_hello(site))
+    assert "まだ承認していない" in approve.effect_label(_hello(site))
+    _approve(site)
+    assert approve.is_read_only(_hello(site))
+
+    # 台帳の指定があれば、そちらだけを見る
+    for other in (str(site / "none.jsonl"), ""):
+        monkeypatch.setenv("BYKILT_APPROVED", other)
+        assert not approve.is_read_only(_hello(site))
+    monkeypatch.delenv("BYKILT_APPROVED")
+
+    ledger.write_text(ledger.read_text(encoding="utf-8") + "{\n", encoding="utf-8")
+    assert not approve.is_read_only(_hello(site)), "壊れた台帳は信じない"
+
+    ledger.unlink()
+    llms.write_text(llms.read_text(encoding="utf-8").replace("effect: read", "effect: write"), encoding="utf-8")
+    _approve(site)
+    assert not approve.is_read_only(_hello(site)), "承認しても write は確認を省かない"
+
+
 def test_without_the_variable_nothing_changes(site):
     assert _by_cli(site)
     assert (site / "ran.txt").exists()
