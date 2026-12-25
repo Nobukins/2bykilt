@@ -85,7 +85,7 @@ bykilt check      # llms.txt の書き間違いを、実行せずに調べる
 |---|---|---|
 | 一覧表（CSV）の行ごとに、まとめて実行する | `bykilt batch` | [docs/batch.md](docs/batch.md) |
 | ブラウザでの操作を記録して、操作を作る | `bykilt record` | [docs/record.md](docs/record.md) |
-| ログインが必要な画面で使う | `bykilt login`、`bykilt logout` | [docs/login.md](docs/login.md) |
+| ログインが必要な画面で使う（会社の SSO は、普段の Chrome や Edge のまま使える） | `bykilt login`、`bykilt logout` | [docs/login.md](docs/login.md) |
 | 承認した操作だけを動かす | `bykilt approve` | [docs/approve.md](docs/approve.md) |
 | 実行の記録が書き換えられていないか確かめる | `bykilt evidence verify` | [docs/evidence.md](docs/evidence.md) |
 | 減った時間と金額を月ごとにまとめる | `bykilt report` | [docs/report.md](docs/report.md) |
@@ -146,7 +146,7 @@ actions:
 |---|---|
 | `effect: read` / `write` | 読むだけか、書き込むか。`read` でなければ、画面、まとめ実行、AI から動かす前に人へ確認が出る。`bykilt run` では出ない |
 | `allow_domains: [example.com]` | 書いたサイト以外への通信を止める（`browser-control` だけ） |
-| `login: 名前` | `bykilt login 名前` で保存したログイン状態を使う（`browser-control` だけ） |
+| `login: 名前` | `bykilt login 名前` で登録したログインを使う（`browser-control` だけ） |
 | `secret: true` | `params` の項目に付ける。値を `result.json` に残さない |
 | `manual_minutes: 5` | 手作業なら1件に何分かかるか。`bykilt report` の計算に使う |
 
