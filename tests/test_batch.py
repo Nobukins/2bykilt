@@ -1,4 +1,5 @@
 import csv
+import io
 import sys
 from pathlib import Path
 
@@ -15,6 +16,7 @@ CHECK = (
 LLMS = f"""actions:
   - name: check
     type: script
+    effect: read
     params:
       - name: query
         required: true
@@ -153,6 +155,95 @@ def test_retry_needs_a_results_file(tmp_path, batch, capsys):
 
 def test_action_without_params_gets_every_column(tmp_path):
     llms = tmp_path / "llms.txt"
-    llms.write_text(f"actions:\n  - name: free\n    type: script\n    command: {Path(sys.executable).as_posix()} -c \"{CHECK}\" ${{params.x}}\n", encoding="utf-8")
+    llms.write_text(f"actions:\n  - name: free\n    type: script\n    effect: read\n    command: {Path(sys.executable).as_posix()} -c \"{CHECK}\" ${{params.x}}\n", encoding="utf-8")
     assert main(["--llms", str(llms), "--artifacts", str(tmp_path / "a"), "batch", "free", "--csv", str(_csv(tmp_path, "x\n1\n"))]) == 0
     assert _got(_read(_results(tmp_path)[0])[0]) == "1"
+
+
+def _statuses(tmp_path: Path) -> list[str]:
+    return [r["成否"] for r in _read(_results(tmp_path)[-1])]
+
+
+def test_stops_after_consecutive_failures(tmp_path, batch, capsys):
+    table = _csv(tmp_path, "query\nbad\nbad\na\nbad\nbad\nbad\nb\nc\n")
+    assert batch("--csv", table) == 1
+    assert _statuses(tmp_path) == ["NG", "NG", "ok", "NG", "NG", "NG", "未実行", "未実行"]  # 成功すると数え直す
+    out = capsys.readouterr().out
+    assert "3行続けて失敗" in out and "成功 1行 / 失敗 5行 / 未実行 2行" in out
+
+    assert batch("--csv", table, "--stop-after", 2) == 1
+    assert _statuses(tmp_path) == ["NG", "NG"] + ["未実行"] * 6
+    assert batch("--csv", table, "--stop-after", 0) == 1
+    assert _statuses(tmp_path) == ["NG", "NG", "ok", "NG", "NG", "NG", "ok", "ok"]
+
+
+def test_limit_runs_only_the_first_rows_and_can_be_continued(tmp_path, batch, capsys):
+    assert batch("--csv", _csv(tmp_path, "query\na\nb\nbad\nc\n"), "--limit", 2) == 0
+    assert _statuses(tmp_path) == ["ok", "ok", "未実行", "未実行"]
+    out = capsys.readouterr().out
+    assert "未実行 2行" in out and "--retry-failed" in out
+
+    assert batch("--retry-failed", _results(tmp_path)[-1], "--limit", 1) == 1
+    assert _statuses(tmp_path) == ["ok", "ok", "NG", "未実行"]
+    with pytest.raises(SystemExit):
+        batch("--csv", tmp_path / "一覧.csv", "--limit", 0)
+
+
+class _Terminal(io.StringIO):
+    def isatty(self):
+        return True
+
+
+@pytest.mark.parametrize("effect", ["effect: write", "effect: Read?", ""])  # 読めない印も書き込みとして扱う
+def test_write_actions_ask_before_running(tmp_path, monkeypatch, capsys, effect):
+    llms = tmp_path / "llms.txt"
+    llms.write_text(LLMS.replace("effect: read", effect), encoding="utf-8")
+    table = _csv(tmp_path, "query\na\nb\nc\n")
+    argv = ["--llms", str(llms), "--artifacts", str(tmp_path / "a"), "batch", "check", "--csv", str(table), "--limit", "2"]
+
+    def answer(text, stdin=_Terminal):
+        monkeypatch.setattr(sys, "stdin", stdin(text))
+        return main(argv)
+
+    assert answer("y\n", io.StringIO) == 2  # 端末でなければ、答えが流れてきても始めない
+    assert "--yes" in capsys.readouterr().err
+    assert answer("") == 2
+    assert "--yes" in capsys.readouterr().err
+    assert answer("\n") == 2
+    assert "2行に実行します（残りの1行は実行しません）" in capsys.readouterr().err
+    assert not (tmp_path / "a").exists()
+
+    assert answer("ｙ\n") == 0
+    assert _statuses(tmp_path) == ["ok", "ok", "未実行"]
+    argv.append("--yes")
+    assert answer("", io.StringIO) == 0
+    assert len(_results(tmp_path)) == 2
+
+
+def test_secret_comes_from_the_environment_not_the_table(tmp_path, monkeypatch, capsys):
+    llms = tmp_path / "llms.txt"
+    llms.write_text(LLMS.replace("- name: memo", "- name: pass-word\n        required: true\n        secret: true"), encoding="utf-8")
+    seen = []
+    monkeypatch.setattr(runner, "run", lambda action, params, **_: seen.append(params) or {"ok": True, "run_dir": "d"})
+    monkeypatch.delenv("BYKILT_SECRET_PASS_WORD", raising=False)
+
+    def batch(text, *argv):
+        return main(["--llms", str(llms), "--artifacts", str(tmp_path / "a"), "batch", "check", "--csv", str(_csv(tmp_path, text)), *argv])
+
+    for argv in ([], ["--dry-run"]):
+        assert batch("query,pass-word\na,hunter2\n", *argv) == 2
+        err = capsys.readouterr().err
+        assert "BYKILT_SECRET_PASS_WORD" in err and "hunter2" not in err
+
+    assert batch("query\na\n") == 2
+    assert "BYKILT_SECRET_PASS_WORD" in capsys.readouterr().err
+    assert batch("query\na\n", "--dry-run") == 1
+    assert "足りません" in capsys.readouterr().out
+    assert not (tmp_path / "a").exists() and not seen
+
+    monkeypatch.setenv("BYKILT_SECRET_PASS_WORD", "hunter2")
+    assert batch("query\na\n", "--dry-run") == 0
+    assert batch("query\na\nb\n") == 0
+    assert [p["pass-word"] for p in seen] == ["hunter2", "hunter2"]
+    out = capsys.readouterr()
+    assert "hunter2" not in out.out + out.err + _results(tmp_path)[0].read_text(encoding="utf-8-sig")
