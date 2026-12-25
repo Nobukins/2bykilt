@@ -18,7 +18,7 @@ from typing import Any
 
 import yaml
 
-from bykilt import session
+from bykilt import profile, session
 from bykilt.actions import _PLACEHOLDER, BROWSER, GIT_SCRIPT, Action, ActionError, _yaml_source, fill, parse
 from bykilt.browser import ALLOW_ENV, domain_rules, launch_options, parse_domains, site_gate, url_problem
 
@@ -151,6 +151,13 @@ def _check_login(action: Action) -> Iterator[Finding]:
         if not login.usable:
             message = f"ログイン「{name}」の期限が切れています。実行の前に bykilt login {name} が要ります"
             yield Finding(action.name, message, problem=False)
+        if login.profile:
+            try:
+                refused = profile.problem(login, domain_rules(action), action.flow if isinstance(action.flow, list) else [])
+            except ActionError:  # 制限の書き間違いは、ほかの点検が知らせる
+                refused = None
+            if refused:
+                yield Finding(action.name, refused, problem=False)
         return
     names = [item.name for item in session.saved() if isinstance(item, session.Login)]
     yield Finding(
