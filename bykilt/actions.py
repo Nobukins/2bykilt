@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import yaml
@@ -63,7 +63,28 @@ class Action:
                     values[p.name] = p.default
                 elif p.required:
                     raise ActionError(f"{self.name}: パラメータ '{p.name}' が必要です")
+        if self.type == BROWSER:
+            _check_filled(self, values)
         return values
+
+
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+
+
+def _check_filled(action: Action, values: dict[str, str]) -> None:
+    """渡された値で、手順を書いた人が意図しない場所を開いたり、書き込んだりしないかを確かめる。"""
+    for i, step in enumerate(action.flow, 1):
+        if not isinstance(step, dict):
+            continue
+        written = str(step.get("url") or "")
+        url = str(fill(written, values))
+        # 種類（https: など）を手順に書かず、値で決める URL では、Web のページだけを開く
+        if written and not _SCHEME.match(written) and not re.match(r"https?://", url, re.I):
+            raise ActionError(f"{action.name}: 手順 {i}: url に渡せるのは https:// か http:// で始まる値だけです")
+        prefix = str(fill(step.get("prefix") or "", values))
+        path = PureWindowsPath(prefix)  # / と円記号の両方を区切りとして読む
+        if path.anchor or ".." in path.parts or "\0" in prefix:
+            raise ActionError(f"{action.name}: 手順 {i}: prefix で、結果フォルダの外は指定できません")
 
 
 _FENCE = re.compile(r"^```ya?ml[^\n]*\n(.*?)^```", re.S | re.M)

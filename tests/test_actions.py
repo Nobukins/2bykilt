@@ -1,4 +1,5 @@
 import pytest
+import yaml
 
 from bykilt.actions import ActionError, fill, find, parse
 
@@ -88,3 +89,33 @@ def test_resolve_params_checks_the_ledger_only_when_set(tmp_path, monkeypatch):
     monkeypatch.setenv("BYKILT_APPROVED", "")
     with pytest.raises(ActionError, match="空です"):
         a.resolve_params({"query": "x"})
+
+
+def _flow(**step):
+    return parse(yaml.safe_dump({"actions": [{"name": "a", "type": "browser-control", "params": [{"name": "v"}], "flow": [step]}]}))[0]
+
+
+@pytest.mark.parametrize("value", ["file:///etc/hosts?", " file:///etc/hosts", "FILE:///x", "view-source:file:///x", "chrome://version", "data:text/html,x", "javascript:1", "", "example.com"])
+def test_value_cannot_choose_a_non_web_url(value):
+    with pytest.raises(ActionError, match="https://"):
+        _flow(action="command", url="${params.v}/index.html").resolve_params({"v": value})
+
+
+def test_urls_that_still_work():
+    assert _flow(action="command", url="${params.v}/i").resolve_params({"v": "http://127.0.0.1:1"})
+    assert _flow(action="command", url="https://example.com/${params.v}").resolve_params({"v": "file:///x"})
+    _flow(action="command", url="data:text/html,${params.v}").resolve_params({})
+    _flow(action="command", url="${params.v|https://example.com}").resolve_params({})
+
+
+@pytest.mark.parametrize("prefix", ["../x", "a/../../x", "/tmp/x", "..\\x", "C:x", "C:\\x", "\\\\pc\\share\\x"])
+def test_screenshot_stays_in_the_run_folder(prefix):
+    with pytest.raises(ActionError, match="結果フォルダの外"):
+        _flow(action="screenshot", prefix="${params.v}").resolve_params({"v": prefix})
+    with pytest.raises(ActionError, match="結果フォルダの外"):
+        _flow(action="screenshot", prefix=prefix).resolve_params({})
+
+
+def test_ordinary_prefix():
+    for prefix in ("証拠", "a..b", "sub/shot", "2026-12-25"):
+        _flow(action="screenshot", prefix=prefix).resolve_params({})
