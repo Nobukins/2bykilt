@@ -147,3 +147,10 @@ def test_reads_what_run_and_batch_really_write(site):
     assert _report(site, "--out", str(site / "out"), month=month) == 0
     with (site / "out" / f"{month}.csv").open(encoding="utf-8-sig", newline="") as fh:
         assert [row["成功件数"] for row in csv.DictReader(fh)] == ["3"]
+
+
+@pytest.mark.parametrize("name", ["=1+1", "+1", "-1", "@SUM(1)", " =1+1", "\t=1+1"])
+def test_action_name_is_not_a_formula_in_excel(site, name):
+    _save(site / "a", name, True)
+    assert _report(site) == 0
+    assert list(_rows(site)) == ["'" + name]
