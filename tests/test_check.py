@@ -1,3 +1,5 @@
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -37,6 +39,12 @@ def test_repo_llms_txt_passes(capsys):
         ("{action: click}", "selector がありません"),
         ("{action: wait_for}", "selector がありません"),
         ("{action: fill_form, selector: h1}", "value がありません"),
+        ("{action: select, value: x}", "selector がありません"),
+        ("{action: select, selector: h1}", "value（選ぶ項目"),
+        ("{action: upload, selector: h1}", "path（添付"),
+        ("{action: upload, selector: h1, path: '${params.nope}'}", "未定義のパラメータ 'nope'"),
+        ("{action: download}", "selector がありません"),
+        ("{action: extract_table}", "selector がありません"),
         ("{action: keyboard_press}", "key がありません"),
         ("{action: extract_content}", "selector がありません"),
         ("{action: extract_content, selectors: h1}", "selectors はリスト"),
@@ -60,6 +68,11 @@ def test_step_problems_name_action_and_step(step, expected):
         "{action: click, selector: h1, timeout: 5000}",
         "{action: fill_form, selector: h1, value: ''}",
         "{action: fill_form, selector: h1, value: '${params.q|x}'}",
+        "{action: select, selector: h1, value: ''}",
+        "{action: select, selector: h1, value: [a, 1]}",
+        "{action: upload, selector: h1, path: [a.csv, '${params.q}']}",
+        "{action: download, selector: h1}",
+        "{action: extract_table, selector: h1}",
         "{action: keyboard_press, selector: Tab}",
         "{action: command, url: '${params.q}'}",
         "{action: extract_text, selector: h1}",
@@ -73,6 +86,25 @@ def test_valid_steps_pass(step):
 def test_selector_before_opening_a_page():
     (message,) = _messages(HEAD + "      - {action: click, selector: h1}\n" + OPEN)
     assert "手順1 (click)" in message and "より前" in message
+
+
+def _limited(domains: str, url: str) -> list[str]:
+    return _messages((HEAD + f"      - {{action: command, url: '{url}'}}\n").replace("    flow:", f"    allow_domains: {domains}\n    flow:"))
+
+
+def test_allow_domains():
+    assert _limited("[example.com]", "https://example.com/") == []
+    assert _limited("[example.com]", "https://${params.q}/") == []
+    (message,) = _limited("[example.com]", "https://www.example.com/")
+    assert "手順1 (command)" in message and "許したサイトにありません: www.example.com" in message
+    for broken in ("", "[]", "['https://example.com/']", "['${params.q}']"):
+        (message,) = _limited(broken, "https://example.com/")
+        assert message.startswith("NG  a: allow_domains")
+
+
+def test_allow_domains_does_not_work_for_scripts():
+    (message,) = _messages("actions:\n  - {name: s, type: script, command: echo, allow_domains: [example.com]}\n")
+    assert "script には効きません" in message
 
 
 def test_all_problems_are_listed_not_just_the_first():
@@ -181,3 +213,29 @@ def test_live_skips_what_needs_params(tmp_path, capsys):
     code, out = _live(tmp_path, capsys, "", url="https://example.com/${params.q}")
     assert code == 0
     assert "--  a 手順1 (command): URL にパラメータが要る" in out
+
+
+def test_live_obeys_the_site_limit(tmp_path, capsys, monkeypatch):
+    hits = []
+
+    class Site(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            hits.append(self.headers["Host"].split(":")[0])
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(f"<h1>x</h1><img src='http://localhost:{self.server.server_address[1]}/'>".encode())
+
+    monkeypatch.setenv("BYKILT_ALLOW_DOMAINS", "127.0.0.1")
+    with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.server_address[1]
+        step = "      - {action: click, selector: h1}\n"
+        code, out = _live(tmp_path, capsys, step, url=f"http://127.0.0.1:{port}/")
+        assert code == 0 and f"止めた宛先: localhost:{port}" in out
+        code, out = _live(tmp_path, capsys, step, url=f"http://localhost:{port}/")
+        assert code == 1 and "許したサイトにありません: localhost" in out
+        server.shutdown()
+    assert set(hits) == {"127.0.0.1"}

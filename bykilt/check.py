@@ -19,9 +19,10 @@ from typing import Any
 import yaml
 
 from bykilt.actions import _PLACEHOLDER, BROWSER, GIT_SCRIPT, Action, ActionError, _yaml_source, fill, parse
+from bykilt.browser import domain_rules, launch_options, parse_domains, site_gate, url_problem
 
 EXTRACT = ("extract_content", "extract_text")
-NEEDS_SELECTOR = ("click", "fill_form", "wait_for")
+NEEDS_SELECTOR = ("click", "fill_form", "wait_for", "select", "upload", "download", "extract_table")
 KINDS = (
     "command", *NEEDS_SELECTOR, "keyboard_press", "wait_for_navigation", "scroll_to_bottom", "screenshot", *EXTRACT,
 )
@@ -95,6 +96,12 @@ def _shape_error(item: dict[str, Any]) -> str | None:
 
 
 def _check_flow(action: Action) -> Iterator[Finding]:
+    rules = []
+    if "allow_domains" in action.raw:
+        try:
+            rules = [parse_domains(action.raw["allow_domains"], "allow_domains")]
+        except ActionError as e:
+            yield Finding(action.name, str(e))
     flow = action.flow
     if not isinstance(flow, list) or not flow:
         yield Finding(action.name, "flow に手順のリストがありません")
@@ -114,6 +121,10 @@ def _check_flow(action: Action) -> Iterator[Finding]:
         messages = _step_errors(kind, step)
         if kind == "command":
             opened = True
+            url = step.get("url")
+            problem = url_problem(url, rules) if not messages and "${" not in url else None
+            if problem:
+                messages.append(problem)
         elif not opened and (kind in NEEDS_SELECTOR or kind in EXTRACT):
             messages.append("ページを開く command より前にあります")
         messages += _placeholder_errors(action, step, extras=None)
@@ -136,6 +147,10 @@ def _step_errors(kind: str, step: dict[str, Any]) -> list[str]:
         errors += _selector_errors(step.get("selector"))
         if kind == "fill_form" and step.get("value") is None:
             errors.append('value がありません（空にするときは value: "" と書きます）')
+        if kind == "select" and step.get("value") in (None, []):
+            errors.append("value（選ぶ項目の値か、画面に見える文字）がありません")
+        if kind == "upload" and not step.get("path"):
+            errors.append("path（添付するファイル）がありません")
     elif kind == "keyboard_press":
         if not (step.get("key") or step.get("selector")):
             errors.append("key がありません")
@@ -167,6 +182,8 @@ def _extract_specs(step: dict[str, Any]) -> list[Any]:
 
 def _check_script(action: Action) -> Iterator[Finding]:
     raw = action.raw
+    if "allow_domains" in raw:
+        yield Finding(action.name, f"allow_domains は {action.type} には効きません（{BROWSER} だけ）")
     # 値が空のまま埋め込まれると、引数が抜けた形で動いてしまう
     extras = {"template": raw.get("template"), "script": raw.get("script")}
     if action.type == GIT_SCRIPT:
@@ -227,8 +244,6 @@ def check_live(actions: list[Action], wait: float = 10) -> list[Finding]:
     """各操作の最初のページを開いてセレクタを探す。クリックや入力はしない。"""
     from playwright.sync_api import Error, sync_playwright
 
-    from bykilt.browser import launch_options
-
     findings: list[Finding] = []
     targets = []
     for action in actions:
@@ -239,21 +254,21 @@ def check_live(actions: list[Action], wait: float = 10) -> list[Finding]:
     if not targets:
         return findings
     with sync_playwright() as p:
-        try:
-            browser = p.chromium.launch(**launch_options(True))
-        except Error as e:
-            raise ActionError(
-                f"Chromium を起動できません（python -m playwright install chromium で入ります）: {_first_line(e)}"
-            ) from e
-        try:
-            for action in targets:
-                context = browser.new_context()
+        for action in targets:
+            with site_gate(domain_rules(action)) as gate:
                 try:
-                    findings.extend(_live_flow(context.new_page(), action, wait * 1000))
+                    browser = p.chromium.launch(**launch_options(True), **(gate.launch_options() if gate else {}))
+                except Error as e:
+                    raise ActionError(
+                        f"Chromium を起動できません（python -m playwright install chromium で入ります）: {_first_line(e)}"
+                    ) from e
+                try:
+                    findings.extend(_live_flow(browser.new_page(), action, wait * 1000))
                 finally:
-                    context.close()
-        finally:
-            browser.close()
+                    browser.close()
+                if gate and gate.blocked:
+                    message = f"許していないので止めた宛先: {', '.join(gate.blocked)}"
+                    findings.append(Finding(action.name, message, problem=False))
     return findings
 
 
@@ -271,6 +286,10 @@ def _live_flow(page: Any, action: Action, wait_ms: float) -> Iterator[Finding]:
     first, step = steps.pop(0)
     if "${" in step["url"]:
         yield Finding(action.name, "URL にパラメータが要るので、ページを開いて確かめていません", first, "command", False)
+        return
+    problem = url_problem(step["url"], domain_rules(action))
+    if problem:
+        yield Finding(action.name, problem, first, "command")
         return
     try:
         response = page.goto(step["url"], wait_until=step.get("wait_until", "load"))
@@ -292,14 +311,16 @@ def _live_flow(page: Any, action: Action, wait_ms: float) -> Iterator[Finding]:
         if kind == "scroll_to_bottom":
             page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
         elif kind in NEEDS_SELECTOR:
-            yield from _look(page, action, i, kind, step["selector"], "visible", wait_ms, filled)
+            # ファイルの入力欄は、隠して別のボタンを見せる画面が多い
+            state = "attached" if kind in ("upload", "extract_table") else "visible"
+            yield from _look(page, action, i, kind, step["selector"], state, wait_ms, filled)
         elif kind in EXTRACT:
             for spec in _extract_specs(step):
                 selector = spec["selector"] if isinstance(spec, dict) else spec
                 yield from _look(page, action, i, kind, selector, "attached", wait_ms, filled)
-        if kind == "fill_form":
+        if kind in ("fill_form", "select", "upload"):
             filled = True
-        elif kind in ("click", "keyboard_press"):
+        elif kind in ("click", "keyboard_press", "download"):
             # この先の画面は操作しないと現れない
             if i < len(action.flow):
                 yield Finding(action.name, f"手順{i}の操作で画面が変わりうるので、ここから先は確かめていません", i + 1, problem=False)
