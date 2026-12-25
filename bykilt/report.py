@@ -158,12 +158,17 @@ def to_markdown(lines: list[Line], broken: list[Path], month: str, hourly_cost: 
     return "\n".join(out) + "\n"
 
 
+def _text_cell(text: str) -> str:
+    """操作名はほかのサイトから取り込んだものもあるので、Excel が数式として動かさないようにする。"""
+    return f"'{text}" if text.lstrip().startswith(("=", "+", "-", "@")) else text
+
+
 def write_csv(path: Path, lines: list[Line], hourly_cost: Decimal) -> None:
     with path.open("w", encoding="utf-8-sig", newline="") as fh:  # BOM は Excel 用
         writer = csv.writer(fh)
         writer.writerow(COLUMNS)
         for line in lines:
-            writer.writerow([line.name, *(_plain(cell) for cell in _cells(line, hourly_cost))])
+            writer.writerow([_text_cell(line.name), *(_plain(cell) for cell in _cells(line, hourly_cost))])
 
 
 def _month(text: str) -> str:

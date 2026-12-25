@@ -72,15 +72,19 @@ def run_flow(action: Action, params: dict[str, str], run_dir: Path, headless: bo
             with opened as (context, page):
                 if own:
                     clean = profile.cleaner(context, page, own)
+                target = profile.OnSite(page, own) if own else page
                 for i, step in enumerate(steps, 1):
-                    page.set_default_timeout(timeouts[i - 1])
+                    target.set_default_timeout(timeouts[i - 1])
                     opens = step.get("action") == "command"
                     try:
                         if own and not opens:
                             profile.wait_for_site(page, own, timeouts[i - 1])
-                        out = _step(page, step, i, run_dir, timeouts[i - 1], clean)
+                        out = _step(target, step, i, run_dir, timeouts[i - 1], clean)
                         if own and opens:
                             profile.wait_for_site(page, own, timeouts[i - 1])
+                        if own and out and profile.off_site(page, own):  # 読んでいる間に移った
+                            Path(out).unlink(missing_ok=True)
+                            raise ActionError("読み取っている間にほかのサイトへ移ったので、結果を捨てました")
                         if gate and page.url.startswith("chrome-error:"):
                             raise ActionError("移動先のページを開けませんでした")
                     except Exception as e:
@@ -379,7 +383,8 @@ def url_problem(url: str, rules: list[list[str]]) -> str | None:
     if not rules or url.startswith(("data:", "about:")):
         return None
     try:
-        parts = urlsplit(url)
+        # Chromium は \ を / と同じに扱うので、そろえてから読む
+        parts = urlsplit(url.replace("\\", "/"))
         host = parts.hostname or ""
         host = host if host.isascii() else host.encode("idna").decode()
     except ValueError:

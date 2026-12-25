@@ -22,7 +22,7 @@ import pytest
 
 from bykilt import profile, session
 from bykilt.actions import ActionError, load
-from bykilt.browser import run_flow
+from bykilt.browser import launch_options, run_flow
 from bykilt.check import check_text
 from bykilt.cli import main
 from tests.test_mcp_server import _call, _server
@@ -421,3 +421,62 @@ def test_other_sites_are_neither_read_nor_operated(sso, person, tmp_path, capsys
     code, result = _run(tmp_path, {"action": "command", "url": sso.app + "/"}, *leave)
     assert code == 1 and "手順 3" in result["error"] and "いまの画面は sso.localhost" in result["error"], result
     assert sso.sso.encode() not in _everything(tmp_path, capsys.readouterr(), result)
+
+
+# 操作する直前に、画面がほかのサイトへ移ったとき（拡張機能がなくても確かめられる）
+
+
+@pytest.fixture
+def moving():
+    """押すと少し後にほかのサイトへ移る画面。移った先にも、同じ名前の欄がある。"""
+    typed = []
+
+    class Site(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.path.startswith("/typed"):
+                typed.append(self.path)
+            there = f"http://localhost:{self.server.server_address[1]}/there"
+            here = f"<button id=go onclick=\"setTimeout(() => location.href = '{there}', 300)\">go</button>"
+            redraw = "<div id=box><input id=again></div><script>let n = 0; const t = setInterval(() => { box.innerHTML = '<input id=again>'; if (++n > 20) clearInterval(t) }, 20)</script>"
+            other = "<input id=memo oninput=\"fetch('/typed')\"><button id=ok onclick=\"fetch('/typed')\">ok</button><select id=s onchange=\"fetch('/typed')\"><option>a<option>b</select>"
+            body = (other if self.path == "/there" else here + redraw).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    playwright = pytest.importorskip("playwright.sync_api")
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    with playwright.sync_playwright() as p:
+        browser = p.chromium.launch(**launch_options(True))
+        page = browser.new_page()
+        page.goto(url)
+        only = profile.OnSite(page, session.Login("portal", url, ["127.0.0.1"], 8))
+        only.set_default_timeout(2000)
+        yield only, page, typed
+        browser.close()
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("step", [("fill", "#memo", "秘密"), ("click", "#ok"), ("select_option", "#s", "b")])
+def test_nothing_is_typed_after_moving_to_another_site(moving, step):
+    only, page, typed = moving
+    only.click("#go")
+    with pytest.raises(ActionError, match="いまの画面は localhost"):
+        getattr(only, step[0])(*step[1:])  # 呼んだときは、まだ元のサイトにいる
+    page.wait_for_timeout(200)
+    assert page.url.endswith("/there") and typed == []
+
+
+def test_redrawn_element_is_found_again(moving):
+    only, page, _ = moving
+    page.wait_for_timeout(500)
+    only.fill("#again", "x")
+    assert page.input_value("#again") == "x"

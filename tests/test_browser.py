@@ -389,6 +389,7 @@ def test_empty_env_is_an_error(run_dir, monkeypatch):
         ("https://evilcorp.example/", False),
         ("https://example.com.evil.test/", False),
         ("https://example.com@evil.test/", False),
+        ("https://evil.test\\@example.com/", False),
         ("https://evil.test/?example.com", False),
         ("https://日本語.jp/", True),
         ("http://[::1]:80/", True),
