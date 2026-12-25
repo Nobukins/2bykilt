@@ -62,6 +62,7 @@ bykilt run search
 - 指定しなければ、Playwright の Chromium で再生します。
 - 録画に使う ffmpeg がない PC では、録画なしで実行し、結果に `recording-skipped.log` を残します。
 - 指定できるのは Chromium 系のブラウザ（Edge、Chrome など）です。
+- Windows の実物の Edge で、入力、選択、ファイルの添付、ダウンロードの再生を、変更のたびに自動で確かめています。
 - 記録（`bykilt record`）には Playwright の Chromium が要ります。記録は別の PC で行い、`llms.txt` と `myscript` を移してください。
 
 ### 前の版で記録したスクリプト
