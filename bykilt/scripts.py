@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from bykilt.actions import GIT_SCRIPT, Action, ActionError, fill
+from bykilt.browser import ALLOW_ENV, domain_rules
 
 CACHE = Path(os.environ.get("BYKILT_CACHE", Path.home() / ".cache" / "bykilt"))
 # UTF-8 で出力しないコマンド（Windows の標準コマンドなど）の文字コード
@@ -19,6 +20,7 @@ LEGACY_ENCODING = "oem" if os.name == "nt" else "utf-8"
 def run_script(
     action: Action, params: dict[str, str], run_dir: Path, headless: bool, root: Path, record_video: bool = True
 ) -> list[str]:
+    _refuse_if_limited(action)
     raw = action.raw
     command = raw.get("command")
     if not command:
@@ -56,6 +58,20 @@ def run_script(
         tail = log.read_text(encoding="utf-8", errors="replace")[-2000:]
         raise ActionError(f"{action.name}: 終了コード {proc.returncode}\n{tail}")
     return [str(log)]
+
+
+def _refuse_if_limited(action: Action) -> None:
+    """スクリプトの通信先は見張れないので、開けるサイトの制限がかかっているときは動かさない。"""
+    if not domain_rules(action):  # 制限の書き間違いも、ここで断られる
+        return
+    found = [f"環境変数 {ALLOW_ENV}"] if ALLOW_ENV in os.environ else []
+    if "allow_domains" in action.raw:
+        found.append("この操作の allow_domains")
+    raise ActionError(
+        f"{action.name}: 開けるサイトの制限（{'と、'.join(found)}）があるので、実行しませんでした。"
+        f"{action.type} の操作（bykilt record で記録した操作も含む）は、どのサイトへ通信するかを bykilt から制限できません。"
+        "制限したまま使うには、browser-control の操作に書き換えてください"
+    )
 
 
 def _drop_recordings(run_dir: Path) -> None:
