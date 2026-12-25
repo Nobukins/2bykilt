@@ -15,6 +15,7 @@ import yaml
 from bykilt.actions import ActionError, find, load, parse
 
 _HEADLESS = 'os.environ.get("BYKILT_HEADLESS") == "1"'
+_EXECUTABLE = 'os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")'
 
 # 入力値を書き込む Playwright のメソッド
 _INPUTS = ("fill", "type", "press_sequentially", "select_option", "set_input_files")
@@ -50,6 +51,27 @@ def _bykilt_values():
 
 
 bykilt_values = _bykilt_values()
+'''
+
+# 記録したスクリプトは単独でも動かすので、bykilt を import せず、必要な関数をそのまま書き込む
+_VIDEO = '''
+
+def bykilt_video_dir(default=None):
+    """録画の保存先。ブラウザを指定した PC に ffmpeg がなければ None を返し、録画なしで実行する。"""
+    folder = os.environ.get("BYKILT_RUN_DIR", default)
+    if not folder or not os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"):
+        return folder
+    command = [sys.executable, "-m", "playwright", "install", "--dry-run", "ffmpeg"]  # 場所を調べるだけ
+    found = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace").stdout
+    places = [line.split(":", 1)[1].strip() for line in found.splitlines() if "Install location:" in line]
+    places = [place for place in places if os.path.basename(place).startswith("ffmpeg")]
+    if not places or os.path.isdir(places[0]):
+        return folder
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "recording-skipped.log"), "w", encoding="utf-8") as note:
+        note.write("ffmpeg がないため、録画なしで実行しました。\\n")
+        note.write("録画するには python -m playwright install ffmpeg を実行してください。\\n")
+    return None
 '''
 
 
@@ -183,9 +205,30 @@ def _literal(values: dict[str, str]) -> str:
     return "{\n" + "".join(f"    {k!r}: {v!r},\n" for k, v in values.items()) + "}"
 
 
-def _use_run_settings(src: _Source, calls: list[ast.Call]) -> bool:
-    """headless と録画先を bykilt の設定に従わせる。ほかの引数はそのまま残す。"""
-    changed = False
+def _is_chromium(call: ast.Call) -> bool:
+    """playwright.chromium.launch() のように、Chromium を開く呼び出しか。"""
+    owner = call.func.value
+    return "chromium" in (getattr(owner, "attr", None), getattr(owner, "id", None))
+
+
+def _video_default(value: ast.expr | None) -> str | None:
+    """録画先の指定を bykilt_video_dir() の引数に直す。書き換えない指定なら None。"""
+    if value is None:
+        return ""
+    if isinstance(value, ast.Constant):
+        return repr(value.value)
+    # 前の版の bykilt が書いた os.environ.get("BYKILT_RUN_DIR", 既定値)
+    if isinstance(value, ast.Call) and ast.unparse(value.func) == "os.environ.get" and "BYKILT_RUN_DIR" in _strings(value):
+        return ", ".join(ast.unparse(a) for a in value.args[1:])
+    return None
+
+
+def _use_run_settings(src: _Source, calls: list[ast.Call]) -> tuple[bool, bool]:
+    """headless、使うブラウザ、録画先を bykilt の設定に従わせる。ほかの引数はそのまま残す。
+
+    書き換えたか、bykilt_video_dir を使うようにしたか、を返す。
+    """
+    changed = video = False
     for call in calls:
         method = call.func.attr
         given = {k.arg: k.value for k in call.keywords}
@@ -197,27 +240,42 @@ def _use_run_settings(src: _Source, calls: list[ast.Call]) -> bool:
             elif value is None and None not in given:  # **設定 の中に headless があるかもしれないときは触らない
                 src.add_keyword(call, f"headless={_HEADLESS}")
                 changed = True
+            value = given.get("executable_path")
+            if _is_chromium(call):
+                if isinstance(value, ast.Constant):
+                    src.replace(value, f"{_EXECUTABLE} or {value.value!r}")
+                    changed = True
+                elif value is None and None not in given:
+                    src.add_keyword(call, f"executable_path={_EXECUTABLE} or None")
+                    changed = True
         if method in ("new_context", "launch_persistent_context"):
-            value = given.get("record_video_dir")
-            if isinstance(value, ast.Constant):
-                src.replace(value, f'os.environ.get("BYKILT_RUN_DIR", {value.value!r})')
-                changed = True
-            elif value is None:
-                src.add_keyword(call, 'record_video_dir=os.environ.get("BYKILT_RUN_DIR")')
-                changed = True
-    return changed
+            default = _video_default(given.get("record_video_dir"))
+            if default is not None:
+                new = f"bykilt_video_dir({default})"
+                if "record_video_dir" in given:
+                    src.replace(given["record_video_dir"], new)
+                else:
+                    src.add_keyword(call, f"record_video_dir={new}")
+                changed = video = True
+    return changed, video
+
+
+def _preamble(tree: ast.Module) -> list[ast.stmt]:
+    """先頭の説明文と import の並び。"""
+    found: list[ast.stmt] = []
+    for node in tree.body:
+        is_doc = not found and isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+        if not (is_doc or isinstance(node, (ast.Import, ast.ImportFrom))):
+            break
+        found.append(node)
+    return found
 
 
 def _insert_header(src: _Source, tree: ast.Module, header: str) -> None:
     """先頭の説明文と import の並びのすぐ後ろに足す。"""
-    last = None
-    for node in tree.body:
-        is_doc = last is None and isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
-        if not (is_doc or isinstance(node, (ast.Import, ast.ImportFrom))):
-            break
-        last = node
-    if last is not None:
-        src.insert(src.end(last), "\n" + header.rstrip("\n"))
+    top = _preamble(tree)
+    if top:
+        src.insert(src.end(top[-1]), "\n" + header.rstrip("\n"))
     else:
         src.insert(0, header.lstrip("\n") + "\n")
 
@@ -228,7 +286,7 @@ def adapt(script: Path) -> None:
     tree = _parse(text, script)
     src = _Source(text)
     calls = _method_calls(tree)
-    needs_os = _use_run_settings(src, calls)
+    needs_os, needs_video = _use_run_settings(src, calls)
 
     params_node, params = _assigned(tree, "BYKILT_PARAMS")
     secrets_node, secrets = _assigned(tree, "BYKILT_SECRETS")
@@ -257,16 +315,23 @@ def adapt(script: Path) -> None:
             name = param_names[key]
         src.replace(value, f'bykilt_values["{name}"]')
 
-    header = ""
+    modules, blocks = [], ""
     if inputs:
         if params_node is not None and secrets_node is not None:  # 直したスクリプトに手順を足して、もう一度取り込んだとき
             src.replace(params_node, _literal(params))
             src.replace(secrets_node, _literal(secrets))
         else:
-            header = "import argparse\nimport os\n" + _BLOCK.replace("{params}", _literal(params)).replace("{secrets}", _literal(secrets))
-    has_os = any(isinstance(n, ast.Import) and any(a.name == "os" and not a.asname for a in n.names) for n in tree.body)
-    if not header and needs_os and not has_os:
-        header = "import os\n"
+            modules = ["argparse", "os"]
+            blocks = _BLOCK.replace("{params}", _literal(params)).replace("{secrets}", _literal(secrets))
+    has_video = any(isinstance(n, ast.FunctionDef) and n.name == "bykilt_video_dir" for n in tree.body)
+    if needs_video and not has_video:
+        modules += ["os", "subprocess", "sys"]
+        blocks += _VIDEO
+    elif needs_os:
+        modules.append("os")
+    imported = {a.name for n in _preamble(tree) if isinstance(n, ast.Import) for a in n.names if not a.asname}
+    header = "".join(f"import {m}\n" for m in dict.fromkeys(modules) if m not in imported)
+    header += blocks
     if header:
         _insert_header(src, tree, header)
 

@@ -49,7 +49,8 @@ def test_record_from_existing_codegen_script(tmp_path):
 
     text = script.read_text(encoding="utf-8")
     assert 'headless=os.environ.get("BYKILT_HEADLESS") == "1"' in text
-    assert 'record_video_dir=os.environ.get("BYKILT_RUN_DIR")' in text
+    assert 'executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH") or None' in text
+    assert "record_video_dir=bykilt_video_dir()" in text
     assert llms.read_text(encoding="utf-8").startswith("# 手書きのコメント")
     assert find(load(llms), "flow").raw["command"] == "python myscript/recorded/flow.py"
     assert _record(llms, script) == 2
@@ -147,13 +148,28 @@ def test_env_names_differ_for_japanese_scripts(tmp_path):
         ('launch(\n        slow_mo=50,\n    )', 'launch(headless=os.environ.get("BYKILT_HEADLESS") == "1", \n        slow_mo=50,\n    )'),
         (
             'new_context(**playwright.devices["iPhone 13"], locale="ja-JP")',
-            'new_context(record_video_dir=os.environ.get("BYKILT_RUN_DIR"), **playwright.devices["iPhone 13"], locale="ja-JP")',
+            'new_context(record_video_dir=bykilt_video_dir(), **playwright.devices["iPhone 13"], locale="ja-JP")',
         ),
-        ('new_context(record_video_dir="videos/")', 'new_context(record_video_dir=os.environ.get("BYKILT_RUN_DIR", \'videos/\'))'),
+        ('new_context(record_video_dir="videos/")', 'new_context(record_video_dir=bykilt_video_dir(\'videos/\'))'),
         (
             'launch_persistent_context("日本語", headless=False)',
-            'launch_persistent_context("日本語", record_video_dir=os.environ.get("BYKILT_RUN_DIR"), headless=os.environ.get("BYKILT_HEADLESS") == "1")',
+            'launch_persistent_context("日本語", record_video_dir=bykilt_video_dir(), headless=os.environ.get("BYKILT_HEADLESS") == "1")',
         ),
+        # 使うブラウザの指定は Chromium にだけ効かせる
+        (
+            "chromium.launch(headless=HEADLESS)",
+            'chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH") or None, headless=HEADLESS)',
+        ),
+        (
+            'chromium.launch(headless=HEADLESS, executable_path="C:/chrome.exe")',
+            "chromium.launch(headless=HEADLESS, executable_path=os.environ.get(\"PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH\") or 'C:/chrome.exe')",
+        ),
+        ("firefox.launch(headless=False)", 'firefox.launch(headless=os.environ.get("BYKILT_HEADLESS") == "1")'),
+        # 前の版の bykilt が変換したスクリプト
+        ('new_context(record_video_dir=os.environ.get("BYKILT_RUN_DIR"))', "new_context(record_video_dir=bykilt_video_dir())"),
+        ('new_context(record_video_dir=os.environ.get("BYKILT_RUN_DIR", "v/"))', "new_context(record_video_dir=bykilt_video_dir('v/'))"),
+        # 自分で書いた式は変えない
+        ("new_context(record_video_dir=folder)", "new_context(record_video_dir=folder)"),
     ],
 )
 def test_run_settings_survive_arguments(tmp_path, before, after):
@@ -161,7 +177,9 @@ def test_run_settings_survive_arguments(tmp_path, before, after):
     script.write_text(f"import re\n\n\ndef run(x):\n    return x.{before}\n", encoding="utf-8")
     adapt(script)
     text = script.read_text(encoding="utf-8")
-    assert text == f"import re\nimport os\n\n\ndef run(x):\n    return x.{after}\n"
+    assert text.startswith("import re\n") and text.endswith(f"\n\n\ndef run(x):\n    return x.{after}\n")
+    assert ("\nimport os\n" in text) == ("os.environ" in text)
+    assert ("\ndef bykilt_video_dir(" in text) == ("bykilt_video_dir" in after)
     adapt(script)
     assert script.read_text(encoding="utf-8") == text
 
@@ -228,5 +246,71 @@ def test_adapted_script_runs_in_chromium(tmp_path, capsys, monkeypatch):
         assert code == 0, result
         run_dir = Path(result["run_dir"])
         assert (run_dir / "got.txt").read_text(encoding="utf-8") == expected
-        assert list(run_dir.glob("*.webm"))  # 引数付きの new_context でも録画される
+        # 引数付きの new_context でも録画される。録画を省くのは、ブラウザを指定した PC に ffmpeg がないときだけ
+        skipped = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH") and (run_dir / "recording-skipped.log").exists()
+        assert skipped or list(run_dir.glob("*.webm"))
         assert "from-env" not in (run_dir / "result.json").read_text(encoding="utf-8")
+
+
+def _save_title(tmp_path: Path) -> Path:
+    page = tmp_path / "page.html"
+    page.write_text("<!doctype html><title>ok</title>", encoding="utf-8")
+    script = _script(
+        tmp_path,
+        f'page.goto("{page.as_uri()}")',
+        "import pathlib",
+        'pathlib.Path(os.environ["BYKILT_RUN_DIR"], "got.txt").write_text(page.title(), encoding="utf-8")',
+    )
+    script.write_text(script.read_text(encoding="utf-8").replace('    page.goto("https://example.com/")\n', ""), encoding="utf-8")
+    return script
+
+
+def test_adapted_script_uses_the_given_browser(tmp_path, capsys, monkeypatch):
+    """Playwright のブラウザも ffmpeg もない PC で、指定したブラウザを使って再生する。"""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    exe = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+    if not exe:
+        with sync_api.sync_playwright() as p:
+            exe = p.chromium.executable_path
+    llms = tmp_path / "llms.txt"
+    assert _record(llms, _save_title(tmp_path)) == 0
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "no-browsers"))
+
+    def replay(name: str) -> tuple[int, dict]:
+        capsys.readouterr()
+        code = main(["--llms", str(llms), "--artifacts", str(tmp_path / name), "run", "flow", "--json"])
+        return code, json.loads(capsys.readouterr().out)
+
+    monkeypatch.setenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH", exe)
+    code, result = replay("given")
+    assert code == 0, result
+    run_dir = Path(result["run_dir"])
+    assert (run_dir / "got.txt").read_text(encoding="utf-8") == "ok"
+    assert "ffmpeg" in (run_dir / "recording-skipped.log").read_text(encoding="utf-8")
+    assert not list(run_dir.glob("*.webm"))
+
+    monkeypatch.setenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH", str(tmp_path / "missing-browser"))
+    code, result = replay("missing")
+    assert code == 1 and "missing-browser" in result["error"]  # ほかのブラウザで代用しない
+
+    monkeypatch.delenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+    code, result = replay("unset")
+    assert code == 1 and "no-browsers" in result["error"]  # いままでどおり Playwright のブラウザを探す
+
+
+def test_script_converted_by_older_version_can_be_updated(tmp_path):
+    script = _script(tmp_path, 'page.get_by_label("Name").fill("A")')
+    adapt(script)
+    new = script.read_text(encoding="utf-8")
+    start = new.index("\n\ndef bykilt_video_dir(")
+    old = new[:start] + new[new.index("    return None\n", start) + len("    return None\n") :]
+    old = old.replace("import subprocess\nimport sys\n", "").replace("bykilt_video_dir()", 'os.environ.get("BYKILT_RUN_DIR")')
+    old = old.replace('executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH") or None, ', "")
+    assert "bykilt_video_dir" not in old and "EXECUTABLE" not in old
+    script.write_text(old, encoding="utf-8")
+    adapt(script)
+    text = script.read_text(encoding="utf-8")
+    assert "bykilt_video_dir()" in text and text.count("def bykilt_video_dir(") == 1
+    assert "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH\") or None" in text
+    assert text.count("BYKILT_PARAMS = ") == 1 and text.count("import os\n") == 1
+    compile(text, str(script), "exec")
