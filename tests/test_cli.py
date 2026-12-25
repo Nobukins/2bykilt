@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -110,3 +111,31 @@ def test_japanese_output_to_a_pipe(tmp_path, encoding, expected):
     proc = subprocess.run([sys.executable, "-m", "bykilt", "--llms", str(llms), "list"], env=env, capture_output=True)
     assert proc.returncode == 0, proc.stderr
     assert "見出し" in proc.stdout.decode(expected)
+
+
+TOOLS = "actions:\n  - name: a\n    type: script\n    command: python -c \"pass\"\n"
+
+
+def test_tools_are_subcommands(tmp_path, capsys, monkeypatch):
+    """点検、承認、実行、証跡、集計を bykilt だけで通す。--llms は前にも後ろにも書ける。"""
+    monkeypatch.chdir(tmp_path)
+    for key in ("BYKILT_LLMS", "BYKILT_ARTIFACTS", "BYKILT_APPROVED"):
+        monkeypatch.delenv(key, raising=False)
+    (tmp_path / "work").mkdir()
+    llms = str(_write(tmp_path / "work", TOOLS))
+    assert main(["--llms", llms, "check"]) == 0
+    assert main(["check", llms]) == 0
+    assert main(["approve", "a", "--by", "佐藤", "--llms", llms]) == 0
+    monkeypatch.setenv("BYKILT_APPROVED", str(tmp_path / "work" / "approved.jsonl"))
+    assert main(["run", "a", "--llms", llms]) == 0
+    capsys.readouterr()
+    assert _run(capsys, "evidence", "verify", "--llms", llms)[1].startswith("ok  1件")
+    month = datetime.now().strftime("%Y-%m")
+    assert main(["--llms", llms, "report", "--month", month, "--hourly-cost", "3000"]) == 0
+    assert (tmp_path / "artifacts" / "report" / f"{month}.md").exists()
+
+
+@pytest.mark.parametrize("argv", [["check"], ["approve", "a", "--by", "x"], ["evidence", "verify"], ["mcp"]])
+def test_tools_explain_missing_llms(tmp_path, capsys, argv):
+    assert main(["--llms", str(tmp_path / "none" / "llms.txt"), *argv]) == 2
+    assert "none" in capsys.readouterr().err

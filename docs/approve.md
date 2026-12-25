@@ -6,14 +6,14 @@
 
 ```bash
 # 1. 手順を確かめた人が承認する（llms.txt と同じ場所の approved.jsonl に1行足される）
-python -m bykilt.approve search-nogtips --by 佐藤
+bykilt approve search-nogtips --by 佐藤
 
 # 2. 動かすPCで、承認台帳の場所を指定する
 export BYKILT_APPROVED=/path/to/approved.jsonl     # Windows: set BYKILT_APPROVED=C:\path\to\approved.jsonl
 bykilt run search-nogtips --query "業務効率化"
 ```
 
-`BYKILT_APPROVED` を指定すると、コマンド（`bykilt run`）、画面（`bykilt ui`）、まとめ実行（`bykilt batch`）、AI（`python -m bykilt.mcp_server`）のどこから呼んでも確かめます。指定しなければ、いままでどおり承認なしで動きます。
+`BYKILT_APPROVED` を指定すると、コマンド（`bykilt run`）、画面（`bykilt ui`）、まとめ実行（`bykilt batch`）、AI（`bykilt mcp`）のどこから呼んでも確かめます。指定しなければ、いままでどおり承認なしで動きます。
 
 台帳が見つからない、読めない行がある、変数が空、のどれかなら、すべての操作を断ります。
 

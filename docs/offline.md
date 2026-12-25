@@ -84,7 +84,7 @@ setx PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH "$env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PA
 ## 使えないもの
 
 - 録画: ffmpeg を入れていないので、録画なしで実行します。結果に `recording-skipped.log` が残ります。
-- 操作の記録（`bykilt record`）: Playwright の Chromium が要ります。ネットにつながる PC で記録し、`llms.txt` と `myscript` を移してください。記録した操作の再生にも同じ Chromium が要るので、Edge だけの PC では `browser-control` の操作を使います。
+- 操作の記録（`bykilt record`）: Playwright の Chromium が要ります。ネットにつながる PC で記録し、`llms.txt` と `myscript` を移してください。記録した操作は、手順3で指定した Edge で再生します（Edge の実物ではまだ試していないので、先に1件試してください）。前の版で記録したスクリプトは、先に[一度だけ変換](https://github.com/Nobukins/2bykilt/blob/2bykilt/docs/record.md#前の版で記録したスクリプト)してください。
 - `git-script` と、外の `llms.txt` の取り込み: 接続先に届かなければ失敗します。
 - AI からの呼び出し（MCP）: 必要な部品を一式に入れていません。
 

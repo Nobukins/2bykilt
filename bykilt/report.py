@@ -183,16 +183,14 @@ def _cost(text: str) -> Decimal:
     return number
 
 
-def main(argv: list[str] | None = None) -> int:
-    _prepare_output()
-    ap = argparse.ArgumentParser(prog="python -m bykilt.report", description="1か月の実行結果から、減った時間と金額をまとめる")
+def add_arguments(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--month", type=_month, required=True, metavar="YYYY-MM", help="集計する月")
     ap.add_argument("--hourly-cost", type=_cost, required=True, metavar="円", help="1時間あたりの人件費")
-    ap.add_argument("--llms", default=os.environ.get("BYKILT_LLMS", "llms.txt"), help="アクション定義のファイル（既定: ./llms.txt）")
-    ap.add_argument("--artifacts", default=os.environ.get("BYKILT_ARTIFACTS", "artifacts"), help="実行結果の保存先（既定: ./artifacts）")
     ap.add_argument("--out", help="レポートの保存先フォルダ（既定: 実行結果の保存先の report）")
-    args = ap.parse_args(argv)
-    llms, artifacts = Path(args.llms), Path(args.artifacts)
+
+
+def execute(args: argparse.Namespace) -> int:
+    llms, artifacts = Path(args.llms), Path(args.artifacts or "artifacts")
     out = Path(args.out) if args.out else artifacts / "report"
     try:
         if not artifacts.is_dir():
@@ -211,6 +209,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"読めない記録: {path}", file=sys.stderr)
     print(f"保存先: {md}\n        {table}", file=sys.stderr)
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    _prepare_output()
+    ap = argparse.ArgumentParser(prog="python -m bykilt.report", description="1か月の実行結果から、減った時間と金額をまとめる")
+    ap.add_argument("--llms", default=os.environ.get("BYKILT_LLMS", "llms.txt"), help="アクション定義のファイル（既定: ./llms.txt）")
+    ap.add_argument("--artifacts", default=os.environ.get("BYKILT_ARTIFACTS"), help="実行結果の保存先（既定: ./artifacts）")
+    add_arguments(ap)
+    return execute(ap.parse_args(argv))
 
 
 if __name__ == "__main__":

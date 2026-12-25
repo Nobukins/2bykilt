@@ -1,4 +1,4 @@
-"""bykilt コマンド: list / run / batch / record / login / import / ui。"""
+"""bykilt コマンドの入口。サブコマンドの一覧は _parser() にある。"""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ USAGE_EXAMPLES = """例:
   bykilt run search-nogtips -p query=業務効率化 --json
   bykilt batch search-nogtips --csv 一覧.csv --dry-run
   bykilt record https://example.com --name my-flow
+  bykilt check
   bykilt import https://example.com/llms.txt
 """
 
@@ -35,10 +36,13 @@ def _count(minimum: int) -> Callable[[str], int]:
 
 
 def _parser() -> argparse.ArgumentParser:
+    # report は cli を import するので、先頭ではなくここで読む
+    from bykilt import approve, check, evidence, mcp_server, report
+
     ap = argparse.ArgumentParser(prog="bykilt", description="llms.txt のアクションを Chromium で動かす", epilog=USAGE_EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--version", action="version", version=f"2bykilt {__version__}")
     ap.add_argument("--llms", default=os.environ.get("BYKILT_LLMS", "llms.txt"), help="アクション定義のファイル（既定: ./llms.txt）")
-    ap.add_argument("--artifacts", default=os.environ.get("BYKILT_ARTIFACTS", "artifacts"), help="実行結果の保存先（既定: ./artifacts）")
+    ap.add_argument("--artifacts", default=os.environ.get("BYKILT_ARTIFACTS"), help="実行結果の保存先（既定: ./artifacts）")
     # サブコマンドの後ろに書いても効くように、同じ指定を各サブコマンドにも持たせる
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--llms", default=argparse.SUPPRESS)
@@ -95,6 +99,19 @@ def _parser() -> argparse.ArgumentParser:
     imp.add_argument("--strategy", choices=["skip", "overwrite", "rename"], default="skip")
     imp.add_argument("--allow-scripts", action="store_true", help="script / git-script も取り込む（手元でコマンドが動きます）")
     imp.add_argument("--dry-run", action="store_true")
+
+    # 引数と動きは、それぞれの機能のファイルが持つ。python -m bykilt.<機能> でも同じものが動く
+    tools = [
+        ("check", check, "llms.txt の書き間違いを、実行せずに調べる"),
+        ("approve", approve, "確かめた操作を承認台帳に記録する"),
+        ("evidence", evidence, "実行の記録が書き換えられていないか確かめる"),
+        ("report", report, "1か月の結果から、減った時間と金額をまとめる"),
+        ("mcp", mcp_server, "AI アプリから操作を呼べるようにする（MCP サーバー）"),
+    ]
+    for name, module, text in tools:
+        tool = sub.add_parser(name, parents=[common], help=text, description=text)
+        module.add_arguments(tool)
+        tool.set_defaults(execute=module.execute)
     return ap
 
 
@@ -153,6 +170,9 @@ def main(argv: list[str] | None = None) -> int:
     args, rest = ap.parse_known_args(argv)
     if rest and args.cmd != "run":
         ap.error(f"知らない引数です: {' '.join(rest)}")
+    if "execute" in args:
+        return args.execute(args)
+    args.artifacts = args.artifacts or "artifacts"
     llms = Path(args.llms)
     root = llms.resolve().parent
     try:

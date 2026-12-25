@@ -2,7 +2,7 @@
 
 - [業務画面の手順](#業務画面の手順): 選択、添付、保存、表の取り出し
 - [開けるサイトを制限する](#開けるサイトを制限する): `allow_domains`
-- [llms.txt を点検する](#llmstxt-を点検する): `python -m bykilt.check`
+- [llms.txt を点検する](#llmstxt-を点検する): `bykilt check`
 
 基本の書き方は [README](../README.md) にあります。
 
@@ -68,9 +68,9 @@ flow:
 書き間違いやサイトの変更に、仕事で使う前に気づくためのコマンドです。操作は実行しません。操作を公開するサイト運営者も、公開前の確認に使えます。
 
 ```bash
-python -m bykilt.check                    # ./llms.txt を調べる
-python -m bykilt.check path/to/llms.txt   # ファイルを指定する
-python -m bykilt.check --live             # 最初のページも開いて調べる
+bykilt check                      # ./llms.txt を調べる
+bykilt check path/to/llms.txt     # ファイルを指定する
+bykilt check --live               # 最初のページも開いて調べる
 ```
 
 問題は、操作名と手順の番号つきで全部並びます。
@@ -90,6 +90,8 @@ NG  search 手順3 (fill_form): 未定義のパラメータ 'word' を使って�
 - `params` に書いていないパラメータと、埋め込まれない `${...}`
 - `git-script` の `git` が `https://` で始まるか
 - `allow_domains` の書き間違いと、`command` の `url` がその中にあるか
+- `script` と `git-script` に、実行を断られる指定（`allow_domains`、`login`）が書いてあるか。環境変数 `BYKILT_ALLOW_DOMAINS` があるために実行できないときは `--` で知らせます
+- `login` に書いた名前が、この PC に保存されていて期限内か（[ログインした状態を使い回す](login.md)）。別の PC で点検することもあるので、`NG` ではなく `--` で知らせます
 
 | 手順 | 必要な項目 |
 |---|---|

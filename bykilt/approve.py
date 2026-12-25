@@ -1,4 +1,4 @@
-"""操作を承認台帳に記録し、承認したときと同じ手順だけを動かす（python -m bykilt.approve）。
+"""操作を承認台帳に記録し、承認したときと同じ手順だけを動かす（bykilt approve）。
 
 台帳は1行1承認の JSON Lines。同じ操作の承認が複数あれば、最後の行だけが有効。
 """
@@ -280,17 +280,17 @@ def approve(action: Action, by: str, ledger: Path) -> tuple[dict[str, str], list
     return entry, files
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m bykilt.approve", description="操作を承認し、承認台帳に記録する")
+def add_arguments(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("name", help="操作名")
     ap.add_argument("--by", required=True, metavar="承認者", help="手順を確かめて承認した人")
-    ap.add_argument("--llms", default=os.environ.get("BYKILT_LLMS", "llms.txt"), help="アクション定義のファイル（既定: ./llms.txt）")
     ap.add_argument(
         "--ledger",
         default=os.environ.get("BYKILT_APPROVED"),
         help="承認台帳（既定: BYKILT_APPROVED、なければ llms.txt と同じ場所の approved.jsonl）",
     )
-    args = ap.parse_args(argv)
+
+
+def execute(args: argparse.Namespace) -> int:
     llms = Path(args.llms)
     ledger = Path(args.ledger) if args.ledger else llms.resolve().parent / "approved.jsonl"
     try:
@@ -305,6 +305,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  中身も確かめるファイル: {_label(action, f)}")
     print(f"  承認台帳: {ledger}")
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m bykilt.approve", description="操作を承認し、承認台帳に記録する")
+    ap.add_argument("--llms", default=os.environ.get("BYKILT_LLMS", "llms.txt"), help="アクション定義のファイル（既定: ./llms.txt）")
+    add_arguments(ap)
+    return execute(ap.parse_args(argv))
 
 
 if __name__ == "__main__":

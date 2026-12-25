@@ -80,3 +80,11 @@ def test_broken_limit_is_not_treated_as_no_limit(execute, monkeypatch, value):
     result, ran = execute(SCRIPT)
     assert not result["ok"] and not ran
     assert "BYKILT_ALLOW_DOMAINS" in result["error"]
+
+
+@pytest.mark.parametrize("text", [SCRIPT, GIT])
+def test_login_is_refused_instead_of_ignored(execute, monkeypatch, text):
+    monkeypatch.setattr(scripts, "checkout", lambda *a: pytest.fail("リポジトリを取りに行った"))
+    result, ran = execute(text + "    login: portal\n")
+    assert not result["ok"] and not ran
+    assert "login を使えない" in result["error"]
