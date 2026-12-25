@@ -15,6 +15,10 @@ dependencies = ["playwright>=1.51", "PyYAML>=6"]
 mcp = ["mcp>=2.4,<3; python_version >= '3.11'"]  # 公式 SDK の 2 系は Python 3.11 以上
 dev = ["pytest>=8", "mcp>=2.4,<3; python_version >= '3.11'"]
 
+[project.urls]
+Repository = "https://github.com/Nobukins/2bykilt"
+Security = "https://github.com/Nobukins/2bykilt/blob/2bykilt/SECURITY.md"
+
 [project.scripts]
 bykilt = "bykilt.cli:main"
 
