@@ -33,6 +33,7 @@ MASK = "***"
 START = "0" * 64  # 最初の行が指す「前の行の指紋」
 LOCK_SECONDS = 30.0
 _LOCK_AT = 2**31 - 2  # Windows のロックは読み書きも止めるので、中身が届かない位置に掛ける
+_BY_OS = {"Thumbs.db", "desktop.ini", ".DS_Store"}  # フォルダを開いただけで OS が作るもの
 _RECOGNIZABLE = 4  # これより短い秘密は、ほかの文字とたまたま一致しただけかもしれない
 
 
@@ -259,26 +260,35 @@ def verify(log: Path) -> Report:
             else:
                 if entry.get("prev") != report.head:
                     report.problems.append(f"{number}行目: 前の行とつながりません（行の削除、入れ替え、書き換え）")
-                gone, changed = _changed_files(log.parent / str(entry.get("run_dir")), entry.get("result_sha256"))
+                gone, changed, added = _changed_files(log.parent / str(entry.get("run_dir")), entry.get("result_sha256"))
                 report.missing += gone
                 report.problems += [f"{number}行目の結果: {path} が書き換えられています" for path in changed]
+                report.problems += [f"{number}行目の結果: {path} は記録の後に足されています" for path in added]
             report.count += 1
             report.head = _hash_of(line)
             report.hashes.add(report.head)
     return report
 
 
-def _changed_files(run_dir: Path, expected: Any) -> tuple[bool, list[Path]]:
-    """(残っていないファイルがあるか, 中身の変わったファイル)"""
+def _changed_files(run_dir: Path, expected: Any) -> tuple[bool, list[Path], list[Path]]:
+    """(残っていないファイルがあるか, 中身の変わったファイル, 記録にないファイル)"""
     result = run_dir / RESULT
     if not result.is_file():
-        return True, []
+        return True, [], []
     if _hash_or_none(result) != expected:
-        return False, [result]
+        return False, [result], []
     files = json.loads(result.read_bytes())["files"]
     present = {name: digest for name, digest in files.items() if (run_dir / name).is_file()}
     changed = [run_dir / name for name, digest in present.items() if digest and _hash_or_none(run_dir / name) != digest]
-    return len(present) < len(files), changed
+    # 秘密の値を伏せた名前（***）は、元の名前と比べられないので、伏せた所は何でもよいことにする
+    known = [re.compile(".*".join(map(re.escape, name.split(MASK))), re.S) for name in files]
+    names = {p.relative_to(run_dir).as_posix(): p for p in sorted(run_dir.rglob("*")) if p.is_file() and p != result}
+    added = [
+        path
+        for name, path in names.items()
+        if name not in files and path.name not in _BY_OS and not any(pattern.fullmatch(name) for pattern in known)
+    ]
+    return len(present) < len(files), changed, added
 
 
 def add_arguments(ap: argparse.ArgumentParser) -> None:
