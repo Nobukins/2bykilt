@@ -36,8 +36,13 @@ jobs:
         run: |
           pip install -e ".[dev]"
           python -m playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+      # 普段のブラウザを使うログインを、本物と同じ拡張機能と、テスト用の SSO で確かめる
+      - name: Build the browser extension for tests
+        run: python tests/extension/build.py "${{ runner.temp }}/extension"
       - name: Test
-        run: python -m pytest -p no:cacheprovider -v
+        env:
+          BYKILT_TEST_EXTENSION: ${{ runner.temp }}/extension
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} python -m pytest -p no:cacheprovider -v
       - name: Smoke (CLI)
         run: |
           bykilt --version

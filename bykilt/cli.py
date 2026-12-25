@@ -81,6 +81,8 @@ def _parser() -> argparse.ArgumentParser:
     signin.add_argument("name", nargs="?", help="ログインの名前。llms.txt の操作に login: 名前 と書くと使われる")
     signin.add_argument("--url", help="ログイン画面のURL（2回目からは省ける）")
     signin.add_argument("--site", action="append", default=[], metavar="サイト", help="ログイン画面と別のサイトも使うとき、その名前（何度でも書ける）")
+    signin.add_argument("--profile", metavar="ブラウザ", help="普段使っている Chrome か Edge を、ログインしたまま使う（chrome、msedge、\"chrome/Profile 1\"）")
+    signin.add_argument("--no-ask", action="store_true", help="--profile で、実行のたびにブラウザで許可を押すのを省く（まとめ実行、無人実行用）")
     signin.add_argument("--hours", type=_count(1), metavar="時間", help="使える時間（既定: 8、最大: 720）")
 
     out = sub.add_parser("logout", parents=[common], help="保存したログイン状態をこのPCから消す")
@@ -263,19 +265,19 @@ def _login(args: argparse.Namespace) -> int:
     from bykilt import session
 
     if args.name is None:
-        if args.url or args.site or args.hours:
+        if args.url or args.site or args.hours or args.profile or args.no_ask:
             raise ActionError("ログインの名前を付けてください。例: bykilt login portal --url https://app.example.com/login")
         found = list(session.saved())
         for item in found:
             if isinstance(item, ActionError):
                 print(f"NG  {item}", file=sys.stderr)
             else:
-                print(f"{item.name}  {', '.join(item.sites)}  {item.until} {'まで' if item.usable else 'で期限切れ'}")
+                print(f"{item.name}  {', '.join(item.sites)}  {item.until} {'まで' if item.usable else 'で期限切れ'}  {item.how}")
         if not found:
             print("保存したログインはありません")
         return 0
-    login = session.sign_in(args.name, args.url, args.site, args.hours)
-    print(f"保存しました: {login.name}（{', '.join(login.sites)} 専用、{login.until} まで）")
+    login = session.sign_in(args.name, args.url, args.site, args.hours, args.profile, args.no_ask)
+    print(f"保存しました: {login.name}（{', '.join(login.sites)} 専用、{login.until} まで、{login.how}）")
     print(f"  使う操作に login: {login.name} と書いてください。消すには bykilt logout {login.name}")
     return 0
 
@@ -283,8 +285,12 @@ def _login(args: argparse.Namespace) -> int:
 def _logout(args: argparse.Namespace) -> int:
     from bykilt import session
 
+    names = None if args.all else args.name
+    kept = [i for i in session.saved() if isinstance(i, session.Login) and i.profile and names in (None, i.name)]
     count = session.remove(None if args.all else session.check_name(args.name))
     print(f"このPCから消しました（{count}件）" if count else "保存したログインはありません")
+    if kept:
+        print("  ブラウザの側の許可も消すには、拡張機能（Playwright Extension）のアイコンを押し、Rotate token を押すか、拡張機能を削除してください")
     return 0
 
 
