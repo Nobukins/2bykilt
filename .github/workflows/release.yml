@@ -117,8 +117,9 @@ jobs:
           HTTPS_PROXY: http://127.0.0.1:9
           HTTP_PROXY: http://127.0.0.1:9
         run: |
+          # Windows PowerShell 5.1 (BOM-less scripts are read as ANSI): keep this script ASCII only
           $ErrorActionPreference = "Stop"
-          function Check($what) { if ($LASTEXITCODE -ne 0) { throw "$what が失敗しました ($LASTEXITCODE)" } }
+          function Check($what) { if ($LASTEXITCODE -ne 0) { throw "$what failed ($LASTEXITCODE)" } }
           $dir = Join-Path $env:RUNNER_TEMP "2bykilt"
           Expand-Archive (Get-Item dist\*.zip).FullName $dir
           Set-Location $dir
@@ -127,17 +128,17 @@ jobs:
             $hash, $file = $_ -split "  ", 2
             if ((Get-FileHash $file).Hash -ne $hash) { $file }
           }
-          if ($bad) { throw "中身が違います: $bad" }
+          if ($bad) { throw "hash mismatch: $bad" }
 
           python -m venv venv; Check "venv"
           venv\Scripts\python -m pip install --no-index --find-links wheels 2bykilt; Check "pip install"
           venv\Scripts\python -m pip check; Check "pip check"
           $env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
-          if (-not (Test-Path $env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH)) { throw "Edge がありません" }
+          if (-not (Test-Path $env:PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH)) { throw "Edge not found" }
           venv\Scripts\bykilt list; Check "bykilt list"
           venv\Scripts\bykilt run check; Check "bykilt run"
           $text = Get-Content -Raw -Encoding UTF8 (Get-Item artifacts\runs\*\extract-*.json).FullName
-          if ($text -notmatch "2bykilt OK") { throw "画面の文字を取り出せていません: $text" }
+          if ($text -notmatch "2bykilt OK") { throw "unexpected result: $text" }
 
       - name: 実験 RemoteDebuggingAllowed=0
         if: matrix.python == '3.13'
