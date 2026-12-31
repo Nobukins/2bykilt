@@ -1,4 +1,4 @@
-# Actions の更新を月1回、1つの PR にまとめて提案する
+# Actions と Python の更新を月1回、種類ごとに1つの PR にまとめて提案する
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -7,4 +7,12 @@ updates:
       interval: monthly
     groups:
       actions:
+        patterns: ["*"]
+
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      python:
         patterns: ["*"]
